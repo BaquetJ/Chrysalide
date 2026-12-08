@@ -1,5 +1,7 @@
 # Chrysalide
 
+[![CI](https://github.com/BaquetJ/Chrysalide/actions/workflows/ci.yml/badge.svg)](https://github.com/BaquetJ/Chrysalide/actions/workflows/ci.yml)
+
 Chrysalide aide à reprendre un notebook écrit par quelqu'un d'autre, en listant
 ce qui manque pour l'exécuter, sans le lancer ni le modifier.
 
@@ -30,7 +32,7 @@ python -m chrysalide inspect examples\rapport_ventes.ipynb
 
 ```text
 Notebook : examples\rapport_ventes.ipynb
-Dossier de référence : C:\Users\jeanb\Documents\projet\python\llm_project\chrysalide\examples
+Dossier de référence : C:\dev\chrysalide\examples
 Cellules : 4
   Code : 3 | Markdown : 1 | Brut : 0
 Cellules de code avec des sorties enregistrées : 0
