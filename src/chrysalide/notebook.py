@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-
 _READ_FUNCTIONS = {
     "read_csv",
     "read_excel",
@@ -85,12 +84,20 @@ def _static_path_value(node: ast.AST, aliases: dict[str, str]) -> str | None:
         return node.value
     if isinstance(node, ast.Name):
         return aliases.get(node.id)
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-        if node.func.id == "Path" and len(node.args) == 1:
-            return _static_path_value(node.args[0], aliases)
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-        if ast.unparse(node.func) == "pathlib.Path" and len(node.args) == 1:
-            return _static_path_value(node.args[0], aliases)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "Path"
+        and len(node.args) == 1
+    ):
+        return _static_path_value(node.args[0], aliases)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and ast.unparse(node.func) == "pathlib.Path"
+        and len(node.args) == 1
+    ):
+        return _static_path_value(node.args[0], aliases)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
         left = _static_path_value(node.left, aliases)
         right = _static_path_value(node.right, aliases)
