@@ -100,8 +100,9 @@ def resolve_packages(
                 break
             try:
                 response = llm.complete(_prompt(pending))
-            except LlmError:
-                reason = "échec de l'appel au LLM"
+            except LlmError as error:
+                warnings.append(f"LLM indisponible : {error}")
+                reason = "LLM indisponible"
                 break
             _parse_response(response, pending, proposals, warnings)
             pending.difference_update(proposals)

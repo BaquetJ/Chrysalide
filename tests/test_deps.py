@@ -118,9 +118,14 @@ def test_rejets_et_relance_limitee_aux_modules_sans_reponse(package: str | None)
     assert any(reason in warning for warning in warnings)
 
 
-def test_echec_llm_signale_le_repli_sans_relance() -> None:
-    llm = FauxLlm(LlmError("Connexion impossible"))
-    (proposal,), (warning,) = resolve_packages(["pandas"], llm)
-    assert (proposal.package, proposal.origin) == ("pandas", "nom identique")
-    assert "pandas : échec de l'appel au LLM" in warning
+def test_echec_llm_signale_le_message_une_fois_puis_le_repli_sans_relance() -> None:
+    llm = FauxLlm(LlmError("message test"))
+    proposals, warnings = resolve_packages(["pandas", "polars"], llm)
+    assert [(p.package, p.origin) for p in proposals] == [
+        ("pandas", "nom identique"),
+        ("polars", "nom identique"),
+    ]
+    assert warnings[0] == "LLM indisponible : message test"
+    assert sum("message test" in warning for warning in warnings) == 1
+    assert "pandas : LLM indisponible ; nom identique proposé par hypothèse." in warnings
     assert len(llm.prompts) == 1
