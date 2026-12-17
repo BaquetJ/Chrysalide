@@ -31,6 +31,7 @@ class LlmConfig:
     model: str
     api_key: str | None = field(default=None, repr=False)
     timeout: float = _DEFAULT_TIMEOUT_SECONDS
+    reasoning_effort: str | None = None
 
     def __post_init__(self) -> None:
         parts = urllib.parse.urlsplit(self.url)
@@ -68,6 +69,7 @@ class LlmConfig:
             model=model,
             api_key=environ.get("CHRYSALIDE_LLM_API_KEY"),
             timeout=timeout,
+            reasoning_effort=environ.get("CHRYSALIDE_LLM_REASONING_EFFORT") or None,
         )
 
 
@@ -79,6 +81,11 @@ def extract_message_content(payload: object) -> str:
         raise LlmError("Réponse du serveur LLM sans contenu exploitable.") from error
     if not isinstance(content, str):
         raise LlmError("Réponse du serveur LLM sans contenu exploitable.")
+    if not content.strip():
+        raise LlmError(
+            "Réponse vide du LLM : modèle qui raisonne ? "
+            "Essayer CHRYSALIDE_LLM_REASONING_EFFORT=none."
+        )
     return content
 
 
@@ -90,13 +97,14 @@ class OpenAiCompatibleClient:
 
     def complete(self, prompt: str) -> str:
         """Envoie le prompt et retourne le texte de la réponse."""
-        body = json.dumps(
-            {
-                "model": self._config.model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0,
-            }
-        ).encode("utf-8")
+        fields: dict[str, object] = {
+            "model": self._config.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0,
+        }
+        if self._config.reasoning_effort:
+            fields["reasoning_effort"] = self._config.reasoning_effort
+        body = json.dumps(fields).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if self._config.api_key:
             headers["Authorization"] = f"Bearer {self._config.api_key}"

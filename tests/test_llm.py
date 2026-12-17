@@ -107,6 +107,11 @@ def test_extract_message_content_payload_invalide(payload):
         extract_message_content(payload)
 
 
+@pytest.mark.parametrize("content", ["", "  \n"])
+def test_extract_message_content_vide_suggere_reasoning_effort(content):
+    with pytest.raises(LlmError, match="CHRYSALIDE_LLM_REASONING_EFFORT=none"):
+        extract_message_content({"choices": [{"message": {"content": content}}]})
+
 class _FakeResponse:
     def __init__(self, payload):
         self._payload = payload
@@ -145,6 +150,20 @@ def test_complete_construit_la_requete(capture):
     assert body["messages"] == [{"role": "user", "content": "question"}]
     assert request.get_header("Authorization") == "Bearer secret"
     assert capture["timeout"] == 30.0
+    assert "reasoning_effort" not in body
+
+
+def test_complete_envoie_reasoning_effort_quand_la_variable_est_definie(capture):
+    config = LlmConfig.from_env(
+        {
+            "CHRYSALIDE_LLM_URL": "http://localhost:11434/v1",
+            "CHRYSALIDE_LLM_MODEL": "m",
+            "CHRYSALIDE_LLM_REASONING_EFFORT": "none",
+        }
+    )
+    OpenAiCompatibleClient(config).complete("q")
+    body = json.loads(capture["request"].data.decode("utf-8"))
+    assert body["reasoning_effort"] == "none"
 
 
 def test_complete_gere_l_url_avec_slash_final(capture):
