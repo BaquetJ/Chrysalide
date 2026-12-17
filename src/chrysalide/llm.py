@@ -1,0 +1,123 @@
+"""Client minimal pour une API compatible OpenAI (/v1/chat/completions)."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+_DEFAULT_TIMEOUT_SECONDS = 30.0
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+class LlmError(RuntimeError):
+    """Configuration ou réponse du serveur LLM inutilisable."""
+
+
+@dataclass(frozen=True)
+class LlmConfig:
+    """Configuration lue dans l'environnement ; la clé n'est jamais journalisée.
+
+    ``url`` est l'URL de base de l'API, se terminant par ``/v1``
+    (exemple : ``http://localhost:11434/v1`` pour Ollama) ; le client y ajoute
+    ``/chat/completions``.
+    """
+
+    url: str
+    model: str
+    api_key: str | None = field(default=None, repr=False)
+    timeout: float = _DEFAULT_TIMEOUT_SECONDS
+
+    def __post_init__(self) -> None:
+        parts = urllib.parse.urlsplit(self.url)
+        if parts.scheme not in {"http", "https"}:
+            raise LlmError("CHRYSALIDE_LLM_URL doit utiliser http ou https.")
+        if self.api_key and parts.scheme == "http" and parts.hostname not in _LOCAL_HOSTS:
+            raise LlmError(
+                "CHRYSALIDE_LLM_API_KEY exige https pour un hôte distant : "
+                "la clé partirait en clair sur le réseau."
+            )
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] = os.environ) -> LlmConfig | None:
+        """Retourne la configuration, ou None si le LLM n'est pas configuré."""
+        url = environ.get("CHRYSALIDE_LLM_URL")
+        model = environ.get("CHRYSALIDE_LLM_MODEL")
+        if not url or not model:
+            return None
+
+        raw_timeout = environ.get("CHRYSALIDE_LLM_TIMEOUT")
+        if raw_timeout:
+            try:
+                timeout = float(raw_timeout)
+            except ValueError as error:
+                raise LlmError(
+                    "CHRYSALIDE_LLM_TIMEOUT doit être un nombre de secondes."
+                ) from error
+            if timeout <= 0:
+                raise LlmError("CHRYSALIDE_LLM_TIMEOUT doit être strictement positif.")
+        else:
+            timeout = _DEFAULT_TIMEOUT_SECONDS
+
+        return cls(
+            url=url,
+            model=model,
+            api_key=environ.get("CHRYSALIDE_LLM_API_KEY"),
+            timeout=timeout,
+        )
+
+
+def extract_message_content(payload: object) -> str:
+    """Extrait le texte de la première réponse d'un payload au format OpenAI."""
+    try:
+        content = payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as error:
+        raise LlmError("Réponse du serveur LLM sans contenu exploitable.") from error
+    if not isinstance(content, str):
+        raise LlmError("Réponse du serveur LLM sans contenu exploitable.")
+    return content
+
+
+class OpenAiCompatibleClient:
+    """Appelle /chat/completions avec temperature 0 et un délai borné."""
+
+    def __init__(self, config: LlmConfig) -> None:
+        self._config = config
+
+    def complete(self, prompt: str) -> str:
+        """Envoie le prompt et retourne le texte de la réponse."""
+        body = json.dumps(
+            {
+                "model": self._config.model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+            }
+        ).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if self._config.api_key:
+            headers["Authorization"] = f"Bearer {self._config.api_key}"
+        request = urllib.request.Request(
+            self._config.url.rstrip("/") + "/chat/completions",
+            data=body,
+            headers=headers,
+            method="POST",
+        )
+        timeout_message = f"Délai d'attente de {self._config.timeout:g} s dépassé."
+        try:
+            with urllib.request.urlopen(request, timeout=self._config.timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except TimeoutError as error:
+            raise LlmError(timeout_message) from error
+        except urllib.error.URLError as error:
+            if isinstance(error.reason, TimeoutError):
+                raise LlmError(timeout_message) from error
+            raise LlmError(f"Appel au serveur LLM impossible : {error.reason}") from error
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise LlmError("Réponse du serveur LLM illisible.") from error
+        except OSError as error:
+            raise LlmError(f"Appel au serveur LLM impossible : {error}") from error
+        return extract_message_content(payload)

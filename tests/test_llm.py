@@ -1,0 +1,199 @@
+"""Tests de la configuration, du décodage et du client LLM, sans réseau."""
+
+import json
+import urllib.error
+
+import pytest
+
+from chrysalide.llm import (
+    LlmConfig,
+    LlmError,
+    OpenAiCompatibleClient,
+    extract_message_content,
+)
+
+
+def test_from_env_retourne_none_sans_configuration():
+    assert LlmConfig.from_env({}) is None
+    assert LlmConfig.from_env({"CHRYSALIDE_LLM_URL": "http://localhost:11434/v1"}) is None
+    assert LlmConfig.from_env({"CHRYSALIDE_LLM_MODEL": "llama3"}) is None
+
+
+def test_from_env_lit_les_variables():
+    config = LlmConfig.from_env(
+        {
+            "CHRYSALIDE_LLM_URL": "http://localhost:11434/v1",
+            "CHRYSALIDE_LLM_MODEL": "llama3",
+            "CHRYSALIDE_LLM_API_KEY": "secret",
+            "CHRYSALIDE_LLM_TIMEOUT": "90",
+        }
+    )
+    assert config == LlmConfig(
+        url="http://localhost:11434/v1", model="llama3", api_key="secret", timeout=90.0
+    )
+
+
+def test_la_cle_api_est_absente_du_repr():
+    config = LlmConfig.from_env(
+        {
+            "CHRYSALIDE_LLM_URL": "http://localhost:11434/v1",
+            "CHRYSALIDE_LLM_MODEL": "llama3",
+            "CHRYSALIDE_LLM_API_KEY": "secret",
+        }
+    )
+    assert "secret" not in repr(config)
+
+
+def test_from_env_timeout_par_defaut():
+    config = LlmConfig.from_env(
+        {"CHRYSALIDE_LLM_URL": "http://localhost/v1", "CHRYSALIDE_LLM_MODEL": "m"}
+    )
+    assert config.timeout == 30.0
+    assert config.api_key is None
+
+
+@pytest.mark.parametrize("value", ["abc", "-5", "0"])
+def test_from_env_rejette_un_timeout_invalide(value):
+    with pytest.raises(LlmError):
+        LlmConfig.from_env(
+            {
+                "CHRYSALIDE_LLM_URL": "http://localhost/v1",
+                "CHRYSALIDE_LLM_MODEL": "m",
+                "CHRYSALIDE_LLM_TIMEOUT": value,
+            }
+        )
+
+
+@pytest.mark.parametrize("url", ["file:///tmp/reponses.json", "ftp://serveur/v1"])
+def test_from_env_rejette_les_schemas_non_http(url):
+    with pytest.raises(LlmError):
+        LlmConfig.from_env({"CHRYSALIDE_LLM_URL": url, "CHRYSALIDE_LLM_MODEL": "m"})
+
+
+def test_from_env_rejette_une_cle_sur_http_distant():
+    with pytest.raises(LlmError):
+        LlmConfig.from_env(
+            {
+                "CHRYSALIDE_LLM_URL": "http://serveur.example/v1",
+                "CHRYSALIDE_LLM_MODEL": "m",
+                "CHRYSALIDE_LLM_API_KEY": "secret",
+            }
+        )
+
+
+def test_le_constructeur_rejette_un_schema_non_http():
+    with pytest.raises(LlmError):
+        LlmConfig(url="file:///x", model="m")
+
+
+def test_extract_message_content_payload_valide():
+    payload = {"choices": [{"message": {"content": "bonjour"}}]}
+    assert extract_message_content(payload) == "bonjour"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"choices": []},
+        {"choices": [{"message": {}}]},
+        {"choices": [{"message": {"content": 3}}]},
+        "texte",
+        None,
+    ],
+)
+def test_extract_message_content_payload_invalide(payload):
+    with pytest.raises(LlmError):
+        extract_message_content(payload)
+
+
+class _FakeResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def read(self):
+        return json.dumps(self._payload).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+@pytest.fixture
+def capture(monkeypatch):
+    calls = {}
+
+    def fake_urlopen(request, timeout=None):
+        calls["request"] = request
+        calls["timeout"] = timeout
+        return _FakeResponse({"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    return calls
+
+
+def test_complete_construit_la_requete(capture):
+    config = LlmConfig(url="http://localhost:11434/v1", model="llama3", api_key="secret")
+    assert OpenAiCompatibleClient(config).complete("question") == "ok"
+    request = capture["request"]
+    assert request.full_url == "http://localhost:11434/v1/chat/completions"
+    body = json.loads(request.data.decode("utf-8"))
+    assert body["model"] == "llama3"
+    assert body["temperature"] == 0
+    assert body["messages"] == [{"role": "user", "content": "question"}]
+    assert request.get_header("Authorization") == "Bearer secret"
+    assert capture["timeout"] == 30.0
+
+
+def test_complete_gere_l_url_avec_slash_final(capture):
+    config = LlmConfig(url="http://localhost:11434/v1/", model="m")
+    OpenAiCompatibleClient(config).complete("q")
+    assert capture["request"].full_url == "http://localhost:11434/v1/chat/completions"
+
+
+def test_complete_sans_cle_n_envoie_pas_d_autorisation(capture):
+    config = LlmConfig(url="http://localhost:11434/v1", model="m")
+    OpenAiCompatibleClient(config).complete("q")
+    assert capture["request"].get_header("Authorization") is None
+
+
+def test_complete_convertit_urlerror_en_llmerror(monkeypatch):
+    def fake_urlopen(request, timeout=None):
+        raise urllib.error.URLError("connexion refusée")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    client = OpenAiCompatibleClient(LlmConfig(url="http://localhost:1/v1", model="m"))
+    with pytest.raises(LlmError, match="impossible"):
+        client.complete("q")
+
+
+def test_complete_signale_le_depassement_de_delai(monkeypatch):
+    def fake_urlopen(request, timeout=None):
+        raise TimeoutError
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    client = OpenAiCompatibleClient(LlmConfig(url="http://localhost:1/v1", model="m"))
+    with pytest.raises(LlmError, match="dépassé"):
+        client.complete("q")
+
+
+def test_complete_convertit_une_coupure_reseau_en_llmerror(monkeypatch):
+    def fake_urlopen(request, timeout=None):
+        raise ConnectionResetError("connexion coupée pendant la lecture")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    client = OpenAiCompatibleClient(LlmConfig(url="http://localhost:1/v1", model="m"))
+    with pytest.raises(LlmError, match="impossible"):
+        client.complete("q")
+
+
+def test_urlerror_enveloppant_un_timeout_donne_le_message_de_delai(monkeypatch):
+    def fake_urlopen(request, timeout=None):
+        raise urllib.error.URLError(TimeoutError())
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    client = OpenAiCompatibleClient(LlmConfig(url="http://localhost:1/v1", model="m"))
+    with pytest.raises(LlmError, match="dépassé"):
+        client.complete("q")
