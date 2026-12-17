@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import re
+import sys
 from collections.abc import Sequence
 from pathlib import Path
+from urllib.parse import urlsplit
 
+from chrysalide.deps import Proposal, resolve_packages
+from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient
 from chrysalide.notebook import NotebookFormatError, NotebookSummary, inspect_notebook
+from chrysalide.packages import is_valid_package_name
 
 
 def _format_summary(summary: NotebookSummary) -> str:
@@ -131,18 +137,106 @@ def _format_summary(summary: NotebookSummary) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="chrysalide")
-    subparsers = parser.add_subparsers(dest="command", required=True)
-    inspect_parser = subparsers.add_parser("inspect", help="Résumer un notebook sans l'exécuter.")
-    inspect_parser.add_argument("notebook", type=Path, help="Chemin vers le fichier .ipynb.")
-    inspect_parser.add_argument(
+def _is_interactive() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+def _confirm_package(proposal: Proposal) -> str | None:
+    print(f"{proposal.module} → {proposal.package} ({proposal.origin}) : {proposal.justification}")
+    while True:
+        choice = input("Accepter ? [o/n/m] ").strip().lower()
+        if choice == "o":
+            return proposal.package
+        if choice in {"n", ""}:
+            return None
+        if choice == "m":
+            while True:
+                package = input("Autre nom de paquet : ").strip()
+                if not package:
+                    return None
+                if is_valid_package_name(package):
+                    return package
+                print("Nom de paquet non conforme au format PyPI.")
+
+
+def _write_requirements(output: Path, packages: Sequence[str]) -> None:
+    content = "".join(f"{package}\n" for package in packages)
+    try:
+        with output.open("x", encoding="utf-8") as stream:
+            stream.write(content)
+    except FileExistsError:
+        if input(f"Écraser {output} ? [o/N] ").strip().lower() != "o":
+            print("Écrasement refusé, fichier inchangé.")
+            return
+        output.write_text(content, encoding="utf-8")
+    print(
+        f"{output} écrit ({len(packages)} paquets). Rien n'a été installé : "
+        f"pip install -r {output}"
+    )
+
+
+def _run_deps(summary: NotebookSummary, output: Path, config: LlmConfig | None) -> int:
+    if config is None:
+        print("LLM : non configuré (table et hypothèses)")
+    else:
+        print(f"LLM : {config.model} sur {urlsplit(config.url).hostname}")
+
+    if not summary.other_modules:
+        print("Aucun import à vérifier, aucun fichier écrit.")
+        return 0
+    if not _is_interactive():
+        print("Entrée non interactive, aucun fichier écrit.", file=sys.stderr)
+        return 1
+
+    client = OpenAiCompatibleClient(config) if config is not None else None
+    proposals, warnings = resolve_packages(summary.other_modules, client)
+    for warning in warnings:
+        print(f"Avertissement : {warning}", file=sys.stderr)
+
+    packages: dict[str, str] = {}
+    try:
+        for proposal in proposals:
+            package = _confirm_package(proposal)
+            if package is not None:
+                packages.setdefault(re.sub(r"[-_.]+", "-", package).lower(), package)
+        if packages:
+            _write_requirements(output, tuple(packages.values()))
+        else:
+            print("Aucun paquet accepté, aucun fichier écrit.")
+    except EOFError:
+        print("Fin de saisie, aucun fichier écrit.", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Interrompu, aucun fichier écrit.", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f"Impossible d'écrire le fichier de dépendances : {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _add_notebook_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("notebook", type=Path, help="Chemin vers le fichier .ipynb.")
+    parser.add_argument(
         "--project-dir",
         type=Path,
         help=(
             "Dossier de référence pour les fichiers et modules locaux "
             "(défaut : dossier du notebook)."
         ),
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="chrysalide")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    inspect_parser = subparsers.add_parser("inspect", help="Résumer un notebook sans l'exécuter.")
+    deps_parser = subparsers.add_parser("deps", help="Proposer des paquets à partir des imports.")
+    _add_notebook_arguments(inspect_parser)
+    _add_notebook_arguments(deps_parser)
+    deps_parser.add_argument(
+        "--output", type=Path, default=Path("requirements.txt"),
+        help="Fichier de dépendances à écrire (défaut : requirements.txt).",
     )
     arguments = parser.parse_args(argv)
 
@@ -153,5 +247,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except NotebookFormatError as error:
         parser.error(str(error))
 
-    print(_format_summary(summary))
-    return 0
+    if arguments.command == "inspect":
+        print(_format_summary(summary))
+        return 0
+    try:
+        config = LlmConfig.from_env()
+    except LlmError as error:
+        deps_parser.error(str(error))
+    return _run_deps(summary, arguments.output, config)

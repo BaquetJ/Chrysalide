@@ -23,7 +23,7 @@
 ## Modifications
 - Le plus petit diff possible. Ne reformate pas et ne renomme pas ce que la tâche ne touche pas.
 - N'ajoute aucune fonctionnalité non demandée ; si quelque chose manque, signale-le au lieu de le coder.
-- Lance `ruff check .` et `pytest` avant de rendre la main.
+- Lance `python -m ruff check .` et `python -m pytest` avant de rendre la main (sous Windows, les .exe de .venv\Scripts sont bloqués par le contrôle d'application).
 - Aucun commit ni push sans demande explicite.
 
 ## Réponses
