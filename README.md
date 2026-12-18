@@ -165,6 +165,11 @@ accepté, si l'entrée n'est pas interactive, en fin de saisie ou sur Ctrl+C,
 aucun fichier n'est écrit. L'option `--project-dir` fonctionne comme pour
 `inspect`.
 
+Sur un jeu de 32 imports choisis à la main, `qwen3.5:9b` a obtenu 18/22 pour
+les noms différents, 6/6 pour les noms identiques et 4/4 pour les modules
+inexistants, contre 1/22, 6/6 et 0/4 pour la règle « le paquet porte le nom du
+module » ([résultats détaillés](evaluation/resultats_2026-12-18.md)).
+
 ## Disponible aujourd'hui : la commande `paths`
 
 `paths` repère dans les cellules de code les chaînes qui contiennent un chemin
