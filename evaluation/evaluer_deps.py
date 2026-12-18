@@ -49,25 +49,38 @@ def _score(rows: list[dict], key: str, category: str | None = None) -> str:
     return f"{correct}/{len(selected)}"
 
 
+def table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
+    """Met en forme un tableau Markdown aux colonnes alignées."""
+    widths = [max(len(cell) for cell in column) for column in zip(header, *rows)]
+
+    def line(cells: Sequence[str]) -> str:
+        return "| " + " | ".join(cell.ljust(width) for cell, width in zip(cells, widths)) + " |"
+
+    return [line(header), line(["-" * width for width in widths]), *map(line, rows)]
+
+
+def _expected(accepted: Sequence[str]) -> str:
+    if not accepted:
+        return "aucun paquet"
+    others = len(accepted) - 1
+    return f"{accepted[0]} (+{others})" if others else accepted[0]
+
+
 def _report(model: str, rows: list[dict]) -> str:
     lines = [
         "# Évaluation du LLM de deps",
         "",
         f"Modèle : {model} ; date : {date.today().isoformat()}",
         "",
-        "| Module | Réponse | Attendu | Classement |",
-        "| --- | --- | --- | --- |",
     ]
-    for row in rows:
-        expected = ", ".join(row["acceptes"]) or "aucun paquet"
-        lines.append(
-            f"| {row['module']} | {row['reponse'] or '—'} | {expected} | {row['llm']} |"
-        )
-    lines += [
-        "",
-        "| Catégorie | LLM | Règle « même nom » | Erreurs techniques |",
-        "| --- | --- | --- | --- |",
-    ]
+    lines += table(
+        ["Module", "Réponse", "Attendu", "Classement"],
+        [
+            [row["module"], row["reponse"] or "—", _expected(row["acceptes"]), row["llm"]]
+            for row in rows
+        ],
+    )
+    scores = []
     categories = list(dict.fromkeys(row["categorie"] for row in rows))
     for category in [*categories, None]:
         errors = sum(
@@ -75,10 +88,16 @@ def _report(model: str, rows: list[dict]) -> str:
             for row in rows
             if category is None or row["categorie"] == category
         )
-        lines.append(
-            f"| {category or 'global'} | {_score(rows, 'llm', category)} "
-            f"| {_score(rows, 'regle', category)} | {errors} |"
+        scores.append(
+            [
+                category or "global",
+                _score(rows, "llm", category),
+                _score(rows, "regle", category),
+                str(errors),
+            ]
         )
+    lines.append("")
+    lines += table(["Catégorie", "LLM", "Règle « même nom »", "Erreurs techniques"], scores)
     return "\n".join(lines)
 
 

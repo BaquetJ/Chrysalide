@@ -71,6 +71,13 @@ def test_llm_indisponible_est_une_erreur_technique_meme_pour_un_module_inexistan
     assert evaluer_deps.classify(_hypothesis("outils_ventes"), warnings, []) == "erreur technique"
 
 
+def test_toutes_les_lignes_d_un_tableau_ont_la_meme_longueur() -> None:
+    lines = evaluer_deps.table(
+        ["Module", "Attendu"], [["cv2", "opencv-python (+3)"], ["googleapiclient", "—"]]
+    )
+    assert len({len(line) for line in lines}) == 1
+
+
 def test_regle_du_meme_nom() -> None:
     assert evaluer_deps.classify_same_name("pandas", ["pandas"]) == "juste"
     assert evaluer_deps.classify_same_name("cv2", ["opencv-python"]) == "faux"
