@@ -2,7 +2,7 @@
 
 import ast
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
@@ -53,6 +53,28 @@ def _offset(source: str, line_starts: list[int], line: int, byte_column: int) ->
     start = line_starts[line - 1]
     line_bytes = source[start:line_starts[line]].encode("utf-8")
     return start + len(line_bytes[:byte_column].decode("utf-8"))
+
+
+def _literal(old_literal: str, value: str) -> str:
+    match = re.match(r"([A-Za-z]*)('''|\"\"\"|'|\")", old_literal)
+    assert match is not None
+    prefix, quote = match.groups()
+    if "r" in prefix.lower() and "\\" not in value and quote[0] not in value:
+        return f"{prefix}{quote}{value}{quote}"
+    # Un préfixe r ne peut pas représenter tous les caractères : on échappe sans lui.
+    escaped = value.replace("\\", "\\\\").replace(quote[0], "\\" + quote[0])
+    escaped = escaped.replace("\n", "\\n").replace("\r", "\\r")
+    return f"{prefix.replace('r', '').replace('R', '')}{quote}{escaped}{quote}"
+
+
+def replace_paths(source: str, proposals: Iterable[PathProposal]) -> str:
+    """Remplace les littéraux par leur chemin relatif ; les propositions sans chemin sont ignorées."""
+    for proposal in sorted(proposals, key=lambda proposal: proposal.start, reverse=True):
+        if proposal.relative is None:
+            continue
+        literal = _literal(source[proposal.start:proposal.end], proposal.relative)
+        source = source[:proposal.start] + literal + source[proposal.end:]
+    return source
 
 
 def propose_paths(source: str, project_dir: PurePath) -> tuple[PathProposal, ...]:

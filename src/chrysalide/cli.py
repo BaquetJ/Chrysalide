@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from collections.abc import Sequence
@@ -13,6 +14,7 @@ from chrysalide.deps import Proposal, resolve_packages
 from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient
 from chrysalide.notebook import NotebookFormatError, NotebookSummary, inspect_notebook
 from chrysalide.packages import is_valid_package_name
+from chrysalide.paths import PathProposal, propose_paths, replace_paths
 
 
 def _format_summary(summary: NotebookSummary) -> str:
@@ -169,16 +171,21 @@ def _confirm_package(proposal: Proposal) -> str | None:
                 print("Nom de paquet non conforme au format PyPI.")
 
 
-def _write_requirements(output: Path, packages: Sequence[str]) -> None:
-    content = "".join(f"{package}\n" for package in packages)
+def _write_file(output: Path, content: str) -> bool:
     try:
         with output.open("x", encoding="utf-8") as stream:
             stream.write(content)
     except FileExistsError:
         if input(f"Écraser {output} ? [o/N] ").strip().lower() != "o":
             print("Écrasement refusé, fichier inchangé.")
-            return
+            return False
         output.write_text(content, encoding="utf-8")
+    return True
+
+
+def _write_requirements(output: Path, packages: Sequence[str]) -> None:
+    if not _write_file(output, "".join(f"{package}\n" for package in packages)):
+        return
     count = len(packages)
     label = "paquet" if count == 1 else "paquets"
     print(
@@ -227,6 +234,94 @@ def _run_deps(summary: NotebookSummary, output: Path, config: LlmConfig | None) 
     return 0
 
 
+def _confirm_path(cell_number: int, text: str, proposal: PathProposal) -> bool:
+    replaced = replace_paths(text, [proposal])
+    line_start = text.rfind("\n", 0, proposal.start) + 1
+    line_end = text.find("\n", proposal.end)
+    line_end = len(text) if line_end == -1 else line_end
+    shift = len(replaced) - len(text)
+    print(f"\nCellule {cell_number}")
+    for line in text[line_start:line_end].splitlines():
+        print(f"- {line}")
+    for line in replaced[line_start:line_end + shift].splitlines():
+        print(f"+ {line}")
+    while True:
+        choice = input("Accepter ? [o = oui, n = non] ").strip().lower()
+        if choice == "o":
+            return True
+        if choice in {"n", ""}:
+            return False
+
+
+def _cell_text(cell: dict) -> str:
+    source = cell["source"]
+    return source if isinstance(source, str) else "".join(source)
+
+
+def _ask_replacements(cells: list, project_dir: Path) -> int:
+    accepted = 0
+    for index, cell in enumerate(cells):
+        if cell["cell_type"] != "code":
+            continue
+        text = _cell_text(cell)
+        kept = []
+        for proposal in propose_paths(text, project_dir):
+            if proposal.relative is None:
+                print(
+                    f"\nCellule {index + 1} : {proposal.original} : "
+                    "hors du dossier du projet, à remplacer à la main."
+                )
+            elif _confirm_path(index + 1, text, proposal):
+                kept.append(proposal)
+        if kept:
+            new_text = replace_paths(text, kept)
+            if isinstance(cell["source"], list):
+                new_text = re.findall(r"[^\n]*\n|[^\n]+", new_text)
+            cell["source"] = new_text
+            accepted += len(kept)
+    return accepted
+
+
+def _run_paths(summary: NotebookSummary, output: Path) -> int:
+    notebook = json.loads(summary.path.read_text(encoding="utf-8"))
+    if summary.unanalyzed_code_cells:
+        print(
+            "Cellules de code non analysées "
+            f"(syntaxe non Python standard) : {summary.unanalyzed_code_cells}"
+        )
+    needs_question = any(
+        proposal.relative is not None
+        for cell in notebook["cells"]
+        if cell["cell_type"] == "code"
+        for proposal in propose_paths(_cell_text(cell), summary.project_dir)
+    )
+    if needs_question and not _is_interactive():
+        print("Entrée non interactive, aucun fichier écrit.", file=sys.stderr)
+        return 1
+
+    try:
+        accepted = _ask_replacements(notebook["cells"], summary.project_dir)
+        if not accepted:
+            print("Aucun remplacement accepté, aucun fichier écrit.")
+            return 0
+        content = json.dumps(notebook, indent=1, ensure_ascii=False) + "\n"
+        if not _write_file(output, content):
+            return 0
+    except EOFError:
+        print("Fin de saisie, aucun fichier écrit.", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Interrompu, aucun fichier écrit.", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f"Impossible d'écrire la copie du notebook : {error}", file=sys.stderr)
+        return 1
+    label = "remplacement" if accepted == 1 else "remplacements"
+    print(f"{output} écrit ({accepted} {label}). L'original n'a pas été modifié.")
+    print(f"Les chemins relatifs supposent une exécution depuis {summary.project_dir}.")
+    return 0
+
+
 def _add_notebook_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("notebook", type=Path, help="Chemin vers le fichier .ipynb.")
     parser.add_argument(
@@ -244,11 +339,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     inspect_parser = subparsers.add_parser("inspect", help="Résumer un notebook sans l'exécuter.")
     deps_parser = subparsers.add_parser("deps", help="Proposer des paquets à partir des imports.")
+    paths_parser = subparsers.add_parser(
+        "paths", help="Proposer des chemins relatifs au dossier du projet."
+    )
     _add_notebook_arguments(inspect_parser)
     _add_notebook_arguments(deps_parser)
+    _add_notebook_arguments(paths_parser)
     deps_parser.add_argument(
         "--output", type=Path, default=Path("requirements.txt"),
         help="Fichier de dépendances à écrire (défaut : requirements.txt).",
+    )
+    paths_parser.add_argument(
+        "--output", type=Path,
+        help="Copie du notebook à écrire (défaut : <nom>.chrysalide.ipynb, à côté de l'original).",
     )
     arguments = parser.parse_args(argv)
 
@@ -262,6 +365,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if arguments.command == "inspect":
         print(_format_summary(summary))
         return 0
+    if arguments.command == "paths":
+        output = arguments.output or arguments.notebook.with_name(
+            f"{arguments.notebook.stem}.chrysalide.ipynb"
+        )
+        if output.exists() and output.samefile(arguments.notebook):
+            paths_parser.error("--output désigne le notebook d'origine, qui n'est jamais modifié.")
+        return _run_paths(summary, output)
     try:
         config = LlmConfig.from_env()
     except LlmError as error:

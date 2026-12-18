@@ -4,7 +4,7 @@ from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
 import pytest
 
-from chrysalide.paths import propose_paths
+from chrysalide.paths import propose_paths, replace_paths
 
 
 @pytest.mark.parametrize("root", ["/home/alex/projet", "/Users/alex/projet", "/content/drive/projet"])
@@ -89,3 +89,24 @@ def test_ignore_les_chaines_qui_ne_sont_pas_des_chemins_litteraux_cibles(literal
 def test_syntaxe_invalide_ne_produit_aucune_proposition() -> None:
     source = 'fichier = "/home/alex/projet/data.csv"\nif'
     assert propose_paths(source, PurePosixPath("/home/alex/projet")) == ()
+
+
+@pytest.mark.parametrize(
+    ("literal", "expected"),
+    [
+        ('"C:/projet/data.csv"', '"data.csv"'),
+        ("'C:/projet/data.csv'", "'data.csv'"),
+        (r"r'C:\projet\data.csv'", "r'data.csv'"),
+        ('"""C:/projet/data.csv"""', '"""data.csv"""'),
+    ],
+)
+def test_le_remplacement_garde_le_type_de_guillemets(literal: str, expected: str) -> None:
+    source = f"fichier = {literal}"
+    proposals = propose_paths(source, PureWindowsPath("C:/projet"))
+    assert replace_paths(source, proposals) == f"fichier = {expected}"
+
+
+def test_remplacements_appliques_de_la_fin_vers_le_debut_avec_accents() -> None:
+    source = 'é = "C:/projet/données/a.csv"; ç = "C:/projet/b.csv"'
+    proposals = propose_paths(source, PureWindowsPath("C:/projet"))
+    assert replace_paths(source, proposals) == 'é = "données/a.csv"; ç = "b.csv"'
