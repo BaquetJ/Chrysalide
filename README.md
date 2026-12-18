@@ -13,8 +13,9 @@ a tourné sans erreur ; près de 30 % des exécutions échouaient sur un import
 introuvable et environ 13 % sur un fichier absent
 ([Pimentel et al., MSR 2019](https://leomurta.github.io/papers/pimentel2019a.pdf)).
 Chrysalide s'adresse aux équipes qui n'ont pas de plateforme
-d'industrialisation : il dit d'abord ce qui manque, puis proposera des
-corrections minimales, chacune validée par l'utilisateur.
+d'industrialisation : il dit d'abord ce qui manque, puis propose des
+corrections minimales (dépendances, chemins), chacune validée par
+l'utilisateur.
 
 ## Disponible aujourd'hui : la commande `inspect`
 
@@ -164,13 +165,53 @@ accepté, si l'entrée n'est pas interactive, en fin de saisie ou sur Ctrl+C,
 aucun fichier n'est écrit. L'option `--project-dir` fonctionne comme pour
 `inspect`.
 
+## Disponible aujourd'hui : la commande `paths`
+
+`paths` repère dans les cellules de code les chaînes qui contiennent un chemin
+propre à une machine et propose, sous forme de diff, de les remplacer par un
+chemin relatif au dossier du projet. Sont détectés les chemins Windows absolus
+avec une lettre de lecteur (`C:\...`, `C:/...`) et les chemins commençant par
+`/home/`, `/Users/` ou `/content/drive/`. Les URL, les partages réseau et les
+autres chemins commençant par `/` sont ignorés.
+
+Exemple réel :
+
+```powershell
+python -m chrysalide paths C:\dev\demo_ventes\analyse.ipynb
+```
+
+```text
+
+Cellule 1
+- DOSSIER = "C:/dev/demo_ventes/data/"
++ DOSSIER = "data/"
+Accepter ? [o = oui, n = non] o
+
+Cellule 1 : D:/partage/clients.csv : hors du dossier du projet, à remplacer à la main.
+C:\dev\demo_ventes\analyse.chrysalide.ipynb écrit (1 remplacement). L'original n'a pas été modifié.
+Les chemins relatifs supposent une exécution depuis C:\dev\demo_ventes.
+```
+
+Un chemin relatif n'est proposé que si le chemin se trouve sous le dossier du
+projet ; sinon, il est seulement listé, sans question, pour être remplacé à la
+main. Le séparateur final et le type de guillemets sont conservés. Pour
+chaque proposition, `o` accepte le remplacement, `n` (ou entrée vide) le
+refuse.
+
+Les remplacements acceptés sont écrits dans une copie,
+`<nom>.chrysalide.ipynb` à côté de l'original par défaut, ou dans le fichier
+choisi avec `--output`. L'original n'est jamais modifié : un `--output` qui le
+désigne est refusé. Seules les cellules modifiées changent ; les sorties et les
+métadonnées sont conservées. Comme pour `deps`, un fichier existant n'est
+écrasé qu'en réponse à `o`, et rien n'est écrit si aucun remplacement n'est
+accepté, si l'entrée n'est pas interactive, en fin de saisie ou sur Ctrl+C.
+`--project-dir` fixe le dossier du projet, comme pour `inspect`.
+
 ## Feuille de route (non implémenté)
 
-Ces étapes sont prévues mais n'existent pas encore dans le code :
+Cette étape est prévue mais n'existe pas encore dans le code :
 
-1. **Chemins** : Chrysalide proposera, sous forme de diff, le remplacement des
-   chemins propres à une machine par des chemins relatifs au dossier du projet.
-2. **Vérification** : Chrysalide relancera l'inspection après chaque
+1. **Vérification** : Chrysalide relancera l'inspection après chaque
    modification acceptée.
 
 ## Limites actuelles
@@ -189,6 +230,8 @@ Ces étapes sont prévues mais n'existent pas encore dans le code :
   installer : hors table, la proposition de `deps` vient d'un LLM ou d'une
   simple hypothèse, et doit être validée. Les versions ne sont pas déduites et
   rien n'est installé.
+- `paths` ignore les f-strings et les cellules non analysées. Les chemins
+  relatifs proposés supposent une exécution depuis le dossier du projet.
 - La présence des fichiers est vérifiée depuis le dossier de référence
   affiché ; le dossier d'exécution réel peut être différent.
 - Seuls les notebooks Jupyter au format 4 sont pris en charge.
@@ -214,6 +257,7 @@ python -m pytest
 ```powershell
 python -m chrysalide inspect chemin\vers\notebook.ipynb
 python -m chrysalide deps chemin\vers\notebook.ipynb --output requirements.txt
+python -m chrysalide paths chemin\vers\notebook.ipynb
 ```
 
 ## Licence
