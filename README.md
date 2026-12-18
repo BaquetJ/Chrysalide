@@ -121,7 +121,9 @@ Les propositions viennent, dans cet ordre :
    relance au plus.
 3. **Nom identique, par hypothèse** : sans LLM configuré, ou si le LLM échoue
    ou ne donne pas de réponse valide, le paquet proposé porte le nom du module,
-   avec un avertissement qui en donne la raison.
+   avec un avertissement qui en donne la raison. Si le LLM répond
+   explicitement qu'il ne connaît pas de paquet, aucun nom n'est proposé : le
+   nom du module peut désigner un tout autre paquet sur PyPI (`Crypto`).
 
 Configuration du LLM par variables d'environnement (voir
 [`llm.py`](src/chrysalide/llm.py)) ; si `CHRYSALIDE_LLM_URL` ou
@@ -156,6 +158,10 @@ L'origine est « table de correspondances », « LLM, à vérifier » ou
 - `n` (ou entrée vide) le refuse ;
 - `m` permet de saisir un autre nom, redemandé tant qu'il n'est pas conforme
   au format PyPI ; une entrée vide vaut refus.
+
+Quand le LLM n'a pas proposé de paquet, Chrysalide affiche « Le LLM n'a pas
+trouvé de paquet : le module est peut-être un fichier local. » et demande
+`Nom du paquet (Entrée pour ignorer) :`, avec la même validation que `m`.
 
 Le fichier n'est écrit qu'à la fin, un paquet par ligne, sans doublon et sans
 version épinglée : la version ne se déduit pas du code. `--output` choisit le

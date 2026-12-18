@@ -260,6 +260,45 @@ def test_affiche_la_proposition_llm_et_l_hote_sans_la_cle(
     assert output.read_text(encoding="utf-8") == "pymupdf\n"
 
 
+@pytest.mark.parametrize(
+    ("answers", "expected"),
+    [(("pycryptodome==3", "pycryptodome"), "pycryptodome\npymupdf\n"), (("",), "pymupdf\n")],
+)
+def test_module_abstenu_demande_un_nom_a_cote_d_un_module_accepte(
+    answers: tuple[str, ...],
+    expected: str,
+    notebook: Callable[[str], Path],
+    saisies: Callable[..., list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class FauxClient:
+        def __init__(self, config: LlmConfig) -> None:
+            pass
+
+        def complete(self, prompt: str) -> str:
+            return json.dumps([
+                {"module": "fitz", "package": "pymupdf", "justification": "Paquet proposé."},
+                {"module": "Crypto", "package": None},
+            ])
+
+    monkeypatch.setattr(cli, "OpenAiCompatibleClient", FauxClient)
+    monkeypatch.setenv("CHRYSALIDE_LLM_URL", "https://llm.example/v1")
+    monkeypatch.setenv("CHRYSALIDE_LLM_MODEL", "modele")
+    prompts = saisies(*answers, "o")
+    output = tmp_path / "requirements.txt"
+    assert cli.main(["deps", str(notebook("import fitz\nimport Crypto")), "--output", str(output)]) == 0
+    assert output.read_text(encoding="utf-8") == expected
+    assert prompts[:-1] == ["Nom du paquet (Entrée pour ignorer) :"] * len(answers)
+    report = capsys.readouterr().out
+    assert (
+        "\n\nModule importé : Crypto\n"
+        "Le LLM n'a pas trouvé de paquet : le module est peut-être un fichier local.\n"
+    ) in report
+    assert "Paquet à installer : Crypto" not in report
+
+
 @pytest.mark.parametrize("invalid_json", [False, True])
 def test_deps_signale_les_memes_erreurs_de_notebook_qu_inspect(
     invalid_json: bool, tmp_path: Path, capsys: pytest.CaptureFixture[str]

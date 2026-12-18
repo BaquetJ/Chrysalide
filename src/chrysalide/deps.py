@@ -45,7 +45,11 @@ def _prompt(modules: set[str]) -> str:
 
 
 def _parse_response(
-    text: str, pending: set[str], proposals: dict[str, Proposal], warnings: list[str]
+    text: str,
+    pending: set[str],
+    proposals: dict[str, Proposal],
+    warnings: list[str],
+    abstained: set[str],
 ) -> None:
     fenced = _CODE_FENCE.search(text)
     if fenced:
@@ -71,7 +75,9 @@ def _parse_response(
         elif module in proposals:
             warnings.append(f"{module} : proposition du LLM en double, ignorée.")
         elif package is None and "package" in entry:
-            warnings.append(f"{module} : le LLM n'a pas proposé de paquet.")
+            if module not in abstained:
+                warnings.append(f"{module} : le LLM n'a pas proposé de paquet.")
+            abstained.add(module)
         elif not isinstance(package, str) or not is_valid_package_name(package):
             warnings.append(f"{module} : nom de paquet du LLM non conforme.")
         else:
@@ -92,6 +98,7 @@ def resolve_packages(
     }
     warnings = []
     pending = set(roots).difference(proposals)
+    abstained: set[str] = set()
     reason = "LLM non configuré"
     if llm is not None:
         reason = "aucune réponse valide du LLM"
@@ -104,10 +111,19 @@ def resolve_packages(
                 warnings.append(f"LLM indisponible : {error}")
                 reason = "LLM indisponible"
                 break
-            _parse_response(response, pending, proposals, warnings)
+            _parse_response(response, pending, proposals, warnings, abstained)
             pending.difference_update(proposals)
 
     for module in sorted(pending):
+        if module in abstained:
+            # Le nom du module peut désigner un tout autre paquet sur PyPI (Crypto).
+            proposals[module] = Proposal(
+                module,
+                "",
+                "aucun paquet",
+                "Le LLM n'a pas trouvé de paquet : le module est peut-être un fichier local.",
+            )
+            continue
         warnings.append(f"{module} : {reason} ; nom identique proposé par hypothèse.")
         proposals[module] = Proposal(
             module, module, "nom identique", "Le paquet pourrait porter le nom du module."

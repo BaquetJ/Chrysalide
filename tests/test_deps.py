@@ -108,7 +108,7 @@ def test_rejets_et_relance_limitee_aux_modules_sans_reponse(package: str | None)
     proposals, warnings = resolve_packages(["pandas", "fitz"], llm)
     assert [(p.module, p.package, p.origin) for p in proposals] == [
         ("fitz", "pymupdf", "llm"),
-        ("pandas", "pandas", "nom identique"),
+        ("pandas", "", "aucun paquet") if package is None else ("pandas", "pandas", "nom identique"),
     ]
     _, retry_prompt = llm.prompts
     assert json.loads(retry_prompt.split("Modules : ")[1]) == ["pandas"]
@@ -129,3 +129,18 @@ def test_echec_llm_signale_le_message_une_fois_puis_le_repli_sans_relance() -> N
     assert sum("message test" in warning for warning in warnings) == 1
     assert "pandas : LLM indisponible ; nom identique proposé par hypothèse." in warnings
     assert len(llm.prompts) == 1
+
+
+@pytest.mark.parametrize("retry", ["pas du JSON", "[]", json.dumps([_entry("Crypto", None)])])
+def test_abstention_sans_hypothese_du_nom_identique(retry: str) -> None:
+    llm = FauxLlm(json.dumps([_entry("Crypto", None)]), retry)
+    (proposal,), warnings = resolve_packages(["Crypto"], llm)
+    assert (proposal.package, proposal.origin) == ("", "aucun paquet")
+    assert warnings.count("Crypto : le LLM n'a pas proposé de paquet.") == 1
+    assert not any("hypothèse" in warning for warning in warnings)
+
+
+def test_abstention_puis_proposition_valide_a_la_relance() -> None:
+    llm = FauxLlm(json.dumps([_entry("Crypto", None)]), json.dumps([_entry("Crypto", "pycryptodome")]))
+    (proposal,), _ = resolve_packages(["Crypto"], llm)
+    assert (proposal.package, proposal.origin) == ("pycryptodome", "llm")

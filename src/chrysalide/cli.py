@@ -148,7 +148,20 @@ def _is_interactive() -> bool:
     return sys.stdin is not None and sys.stdin.isatty()
 
 
+def _ask_package(prompt: str) -> str | None:
+    while True:
+        package = input(prompt).strip()
+        if not package:
+            return None
+        if is_valid_package_name(package):
+            return package
+        print("Nom de paquet non conforme au format PyPI.")
+
+
 def _confirm_package(proposal: Proposal) -> str | None:
+    if proposal.origin == "aucun paquet":
+        print(f"\nModule importé : {proposal.module}\n{proposal.justification}")
+        return _ask_package("Nom du paquet (Entrée pour ignorer) : ")
     origin = {
         "table": "table de correspondances",
         "llm": "LLM, à vérifier",
@@ -167,13 +180,7 @@ def _confirm_package(proposal: Proposal) -> str | None:
         if choice in {"n", ""}:
             return None
         if choice == "m":
-            while True:
-                package = input("Autre nom de paquet : ").strip()
-                if not package:
-                    return None
-                if is_valid_package_name(package):
-                    return package
-                print("Nom de paquet non conforme au format PyPI.")
+            return _ask_package("Autre nom de paquet : ")
 
 
 def _write_file(output: Path, content: str) -> bool:

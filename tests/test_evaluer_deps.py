@@ -1,11 +1,12 @@
 """Tests du classement des réponses du LLM dans l'évaluation de deps."""
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
 
-from chrysalide.deps import Proposal
+from chrysalide.deps import Proposal, resolve_packages
 
 _SCRIPT = Path(__file__).parents[1] / "evaluation" / "evaluer_deps.py"
 _spec = importlib.util.spec_from_file_location("evaluer_deps", _SCRIPT)
@@ -69,6 +70,17 @@ def test_llm_indisponible_est_une_erreur_technique_meme_pour_un_module_inexistan
         "outils_ventes : LLM indisponible ; nom identique proposé par hypothèse.",
     )
     assert evaluer_deps.classify(_hypothesis("outils_ventes"), warnings, []) == "erreur technique"
+
+
+def test_abstention_produite_par_resolve_packages_reste_classee_pareil() -> None:
+    class Abstention:
+        def complete(self, prompt: str) -> str:
+            module = json.loads(prompt.split("Modules : ")[1])[0]
+            return json.dumps([{"module": module, "package": None}])
+
+    for module, accepted, expected in [("outils_ventes", [], "juste"), ("Crypto", ["pycryptodome"], "sans réponse")]:
+        proposals, warnings = resolve_packages([module], Abstention())
+        assert evaluer_deps.classify(proposals, warnings, accepted) == expected
 
 
 def test_toutes_les_lignes_d_un_tableau_ont_la_meme_longueur() -> None:
