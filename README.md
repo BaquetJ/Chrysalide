@@ -68,17 +68,72 @@ Sans `--project-dir`, le dossier du notebook sert de référence. Le dossier
 choisi doit exister ; Chrysalide ne le crée pas et ne change pas le dossier du
 terminal.
 
+## Disponible aujourd'hui : la commande `deps`
+
+`deps` reprend l'analyse d'`inspect` et propose un paquet PyPI pour chaque
+import à vérifier, puis écrit un `requirements.txt` avec les seules lignes
+validées. Rien n'est installé.
+
+```powershell
+python -m chrysalide deps examples\rapport_ventes.ipynb --output requirements.txt
+```
+
+Les propositions viennent, dans cet ordre :
+
+1. **Table de correspondances** : les cas connus où le nom du module diffère
+   de celui du paquet (`bs4` → `beautifulsoup4`, `dateutil` →
+   `python-dateutil`, `dotenv` → `python-dotenv`, `PIL` → `pillow`,
+   `skimage` → `scikit-image`, `sklearn` → `scikit-learn`, `yaml` →
+   `pyyaml`). Les sous-modules sont ramenés à leur module racine
+   (`sklearn.ensemble` → `sklearn`).
+2. **LLM optionnel** : pour les modules absents de la table seulement, un
+   appel à une API compatible OpenAI (`/chat/completions`), qu'il s'agisse
+   d'un modèle local comme Ollama ou d'un service distant. Le LLM ne reçoit
+   que les noms des modules, jamais le code du notebook. Sa réponse doit être
+   du JSON ; une proposition est rejetée et signalée si le module n'a pas été
+   demandé ou si le nom de paquet n'est pas conforme au format PyPI. Une seule
+   relance au plus.
+3. **Nom identique, par hypothèse** : sans LLM configuré, ou si le LLM échoue
+   ou ne donne pas de réponse valide, le paquet proposé porte le nom du module,
+   avec un avertissement qui en donne la raison.
+
+Configuration du LLM par variables d'environnement (voir
+[`llm.py`](src/chrysalide/llm.py)) ; si `CHRYSALIDE_LLM_URL` ou
+`CHRYSALIDE_LLM_MODEL` manque, la commande fonctionne sans LLM, avec la table
+et l'hypothèse du nom identique :
+
+| Variable | Rôle |
+| --- | --- |
+| `CHRYSALIDE_LLM_URL` | URL de base de l'API, terminée par `/v1` (ex. `http://localhost:11434/v1` pour Ollama) ; `http` ou `https` uniquement. |
+| `CHRYSALIDE_LLM_MODEL` | Nom du modèle. |
+| `CHRYSALIDE_LLM_API_KEY` | Facultative. Jamais affichée ; refusée en `http` vers un hôte distant. |
+| `CHRYSALIDE_LLM_TIMEOUT` | Facultatif. Délai d'attente en secondes (30 par défaut). |
+| `CHRYSALIDE_LLM_REASONING_EFFORT` | Facultatif. Envoyé tel quel au serveur (ex. `none` pour un modèle qui raisonne et renvoie une réponse vide). |
+
+Chaque proposition est affichée sous la forme
+`module → paquet (origine) : justification`, où l'origine est `table`, `llm`
+ou `nom identique`, puis Chrysalide demande `Accepter ? [o/n/m]` :
+
+- `o` accepte le paquet proposé ;
+- `n` (ou entrée vide) le refuse ;
+- `m` permet de saisir un autre nom, redemandé tant qu'il n'est pas conforme
+  au format PyPI ; une entrée vide vaut refus.
+
+Le fichier n'est écrit qu'à la fin, un paquet par ligne, sans doublon et sans
+version épinglée : la version ne se déduit pas du code. `--output` choisit le
+fichier (`requirements.txt` par défaut) ; s'il existe déjà, Chrysalide demande
+`Écraser … ? [o/N]` et ne l'écrase qu'en réponse à `o`. Si aucun paquet n'est
+accepté, si l'entrée n'est pas interactive, en fin de saisie ou sur Ctrl+C,
+aucun fichier n'est écrit. L'option `--project-dir` fonctionne comme pour
+`inspect`.
+
 ## Feuille de route (non implémenté)
 
 Ces étapes sont prévues mais n'existent pas encore dans le code :
 
-1. **Dépendances** : Chrysalide proposera le paquet à installer pour chaque
-   import à vérifier (table de correspondance connue d'abord, LLM pour les cas
-   restants) ; chaque ligne sera validée par l'utilisateur avant d'écrire un
-   `requirements.txt`.
-2. **Chemins** : Chrysalide proposera, sous forme de diff, le remplacement des
+1. **Chemins** : Chrysalide proposera, sous forme de diff, le remplacement des
    chemins propres à une machine par des chemins relatifs au dossier du projet.
-3. **Vérification** : Chrysalide relancera l'inspection après chaque
+2. **Vérification** : Chrysalide relancera l'inspection après chaque
    modification acceptée.
 
 ## Limites actuelles
@@ -94,7 +149,9 @@ Ces étapes sont prévues mais n'existent pas encore dans le code :
   (`read_csv`, `to_csv`, `open`, `Path.read_text`, `joblib`/`pickle`/
   `torch.load`…) : un accès par une autre fonction passe inaperçu.
 - Le nom d'un module importé ne donne pas toujours le nom du paquet à
-  installer ; Chrysalide n'installe et ne génère aucune dépendance.
+  installer : hors table, la proposition de `deps` vient d'un LLM ou d'une
+  simple hypothèse, et doit être validée. Les versions ne sont pas déduites et
+  rien n'est installé.
 - La présence des fichiers est vérifiée depuis le dossier de référence
   affiché ; le dossier d'exécution réel peut être différent.
 - Seuls les notebooks Jupyter au format 4 sont pris en charge.
@@ -119,6 +176,7 @@ python -m pytest
 
 ```powershell
 python -m chrysalide inspect chemin\vers\notebook.ipynb
+python -m chrysalide deps chemin\vers\notebook.ipynb --output requirements.txt
 ```
 
 ## Licence
