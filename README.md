@@ -74,8 +74,17 @@ terminal.
 import à vérifier, puis écrit un `requirements.txt` avec les seules lignes
 validées. Rien n'est installé.
 
+Exemple réel avec Ollama en local et le modèle `qwen3.5:9b` :
+
 ```powershell
-python -m chrysalide deps examples\rapport_ventes.ipynb --output requirements.txt
+python -m chrysalide deps examples\rapport_ventes.ipynb --output test_requirements.txt
+```
+
+```text
+LLM : qwen3.5:9b sur localhost
+pandas → pandas (llm) : Le nom du module pandas correspond exactement au nom du paquet disponible sur PyPI.
+Accepter ? [o/n/m] o
+test_requirements.txt écrit (1 paquets). Rien n'a été installé : pip install -r test_requirements.txt
 ```
 
 Les propositions viennent, dans cet ordre :
