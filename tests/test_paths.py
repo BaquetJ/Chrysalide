@@ -1,0 +1,91 @@
+"""Tests de la détection des chemins propres à une machine."""
+
+from pathlib import PurePath, PurePosixPath, PureWindowsPath
+
+import pytest
+
+from chrysalide.paths import propose_paths
+
+
+@pytest.mark.parametrize("root", ["/home/alex/projet", "/Users/alex/projet", "/content/drive/projet"])
+def test_chemin_posix_dans_le_projet(root: str) -> None:
+    path = f"{root}/data/ventes.csv"
+    (proposal,) = propose_paths(f'fichier = "{path}"', PurePosixPath(root))
+    assert proposal.original == path
+    assert proposal.relative == "data/ventes.csv"
+
+
+@pytest.mark.parametrize(
+    ("path", "project_dir"),
+    [
+        ("/home/alex/projet-b/data.csv", PurePosixPath("/home/alex/projet")),
+        ("/home/alex/projet/../data.csv", PurePosixPath("/home/alex/projet")),
+        ("D:/projet/data.csv", PureWindowsPath("C:/projet")),
+        ("C:/projet/data.csv", PurePosixPath("/home/alex/projet")),
+    ],
+)
+def test_chemin_hors_projet_sans_proposition_relative(path: str, project_dir: PurePath) -> None:
+    (proposal,) = propose_paths(f'fichier = "{path}"', project_dir)
+    assert proposal.original == path
+    assert proposal.relative is None
+
+
+@pytest.mark.parametrize("literal", [r"""r'C:\Projet\Data\ventes.csv'""", "'C:/Projet/Data/ventes.csv'"])
+def test_chemin_windows_relativise_sans_tenir_compte_de_la_casse(literal: str) -> None:
+    source = f"fichier = {literal}"
+    (proposal,) = propose_paths(source, PureWindowsPath("c:/projet"))
+    assert proposal.relative == "Data/ventes.csv"
+    assert source[proposal.start:proposal.end] == literal
+
+
+@pytest.mark.parametrize(
+    ("path", "project_dir", "expected"),
+    [
+        ("C:/projet/data/", PureWindowsPath("C:/projet"), "data/"),
+        ("C:/projet/data", PureWindowsPath("C:/projet"), "data"),
+        ("C:/projet/", PureWindowsPath("C:/projet"), "./"),
+        ("C:/projet", PureWindowsPath("C:/projet"), "."),
+        ("C:\\projet\\data\\", PureWindowsPath("C:/projet"), "data/"),
+        ("/home/alex/projet/data/", PurePosixPath("/home/alex/projet"), "data/"),
+        ("/home/alex/projet/data\\", PurePosixPath("/home/alex/projet"), "data\\"),
+    ],
+)
+def test_le_chemin_relatif_conserve_le_separateur_final(
+    path: str, project_dir: PurePath, expected: str
+) -> None:
+    (proposal,) = propose_paths(f"fichier = {path!r}", project_dir)
+    assert proposal.relative == expected
+
+
+def test_positions_en_caracteres_avec_accents_et_retours_windows() -> None:
+    literal = '"/home/alex/projet/été.csv"'
+    source = f'titre = "aperçu"\r\nétiquette = "résumé"; fichier = {literal}'
+    (proposal,) = propose_paths(source, PurePosixPath("/home/alex/projet"))
+    assert source[proposal.start:proposal.end] == literal
+
+
+def test_deux_chemins_rendus_dans_l_ordre_du_code() -> None:
+    source = 'lire("/home/alex/projet/z.csv")\n"/home/alex/projet/a.csv"'
+    proposals = propose_paths(source, PurePosixPath("/home/alex/projet"))
+    assert [proposal.relative for proposal in proposals] == ["z.csv", "a.csv"]
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        '"https://exemple.org/home/alex/projet"',
+        '"/api"',
+        r'r"\\serveur\partage\data.csv"',
+        '"//serveur/partage/data.csv"',
+        r'r"C:data.csv"',
+        'f"/home/alex/projet/{nom}.csv"',
+        """f"{'/home/alex/projet/data.csv'}" """,
+    ],
+)
+def test_ignore_les_chaines_qui_ne_sont_pas_des_chemins_litteraux_cibles(literal: str) -> None:
+    assert propose_paths(f"fichier = {literal}", PurePosixPath("/home/alex/projet")) == ()
+
+
+def test_syntaxe_invalide_ne_produit_aucune_proposition() -> None:
+    source = 'fichier = "/home/alex/projet/data.csv"\nif'
+    assert propose_paths(source, PurePosixPath("/home/alex/projet")) == ()
