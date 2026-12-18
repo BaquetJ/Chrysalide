@@ -6,6 +6,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
+from chrysalide.cells import parse_cell
+
 
 @dataclass(frozen=True)
 class PathProposal:
@@ -79,10 +81,10 @@ def replace_paths(source: str, proposals: Iterable[PathProposal]) -> str:
 
 def propose_paths(source: str, project_dir: PurePath) -> tuple[PathProposal, ...]:
     """Repère sans accès disque les chemins absolus et les relativise sous le projet."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
+    parsed = parse_cell(source)
+    if parsed is None:
         return ()
+    tree, _ = parsed
 
     line_starts = [0, *(match.end() for match in re.finditer(r"\r\n?|\n", source)), len(source)]
     proposals = []

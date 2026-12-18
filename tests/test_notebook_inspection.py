@@ -80,7 +80,7 @@ class InspectNotebookTests(unittest.TestCase):
         notebook = {
             "nbformat": 4,
             "cells": [
-                {"cell_type": "code", "source": ["%matplotlib inline\n"], "outputs": []},
+                {"cell_type": "code", "source": ["%%bash\n", "ls\n"], "outputs": []},
                 {"cell_type": "code", "source": ["import json"], "outputs": []},
             ],
         }
@@ -90,6 +90,30 @@ class InspectNotebookTests(unittest.TestCase):
 
         self.assertEqual(summary.unanalyzed_code_cells, 1)
         self.assertEqual(summary.imported_modules, ("json",))
+
+    def test_finds_imports_after_ipython_lines_and_reports_them(self) -> None:
+        notebook = {
+            "nbformat": 4,
+            "cells": [
+                {
+                    "cell_type": "code",
+                    "source": ["%matplotlib inline\n", "!pip install pandas\n", "import pandas\n"],
+                    "outputs": [],
+                },
+            ],
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_notebook(directory, notebook)
+            summary = inspect_notebook(path)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                main(["inspect", str(path)])
+
+        self.assertEqual(summary.unanalyzed_code_cells, 0)
+        self.assertEqual(summary.ignored_ipython_lines, 2)
+        self.assertEqual(summary.imported_modules, ("pandas",))
+        self.assertIn("Lignes IPython ignorées (%, !, ?), contenu non analysé : 2", output.getvalue())
 
     def test_classifies_imports_and_checks_literal_paths_next_to_notebook(self) -> None:
         notebook = {
@@ -327,7 +351,7 @@ class InspectNotebookTests(unittest.TestCase):
                 },
                 {
                     "cell_type": "code",
-                    "source": "%matplotlib inline\n",
+                    "source": "%%bash\nls\n",
                 },
             ],
         }

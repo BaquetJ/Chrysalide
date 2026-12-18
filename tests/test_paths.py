@@ -7,6 +7,13 @@ import pytest
 from chrysalide.paths import propose_paths, replace_paths
 
 
+def test_positions_exactes_d_un_chemin_apres_une_magique_avec_accents() -> None:
+    source = '%matplotlib inline\nétiquette = "é"; données = "C:/projet/données.csv"\n'
+    (proposal,) = propose_paths(source, PureWindowsPath("C:/projet"))
+    assert source[proposal.start:proposal.end] == '"C:/projet/données.csv"'
+    assert replace_paths(source, (proposal,)).startswith("%matplotlib inline\n")
+
+
 @pytest.mark.parametrize("root", ["/home/alex/projet", "/Users/alex/projet", "/content/drive/projet"])
 def test_chemin_posix_dans_le_projet(root: str) -> None:
     path = f"{root}/data/ventes.csv"

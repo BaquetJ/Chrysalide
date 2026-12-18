@@ -115,6 +115,11 @@ def _format_summary(summary: NotebookSummary) -> str:
         checklist.append(
             "relire les cellules non analysées : leur contenu n'a pas été pris en compte"
         )
+    if summary.ignored_ipython_lines:
+        lines.append(
+            "Lignes IPython ignorées (%, !, ?), contenu non analysé : "
+            f"{summary.ignored_ipython_lines}"
+        )
 
     lines.append("À vérifier avant de reprendre le notebook :")
     if checklist:

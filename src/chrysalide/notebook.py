@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from chrysalide.cells import parse_cell
+
 _READ_FUNCTIONS = {
     "read_csv",
     "read_excel",
@@ -77,6 +79,7 @@ class NotebookSummary:
     other_modules: tuple[str, ...]
     file_references: tuple[NotebookFileReference, ...]
     unanalyzed_code_cells: int
+    ignored_ipython_lines: int
 
 
 def _static_path_value(node: ast.AST, aliases: dict[str, str]) -> str | None:
@@ -268,6 +271,7 @@ def inspect_notebook(
     imported_modules: set[str] = set()
     file_references: set[NotebookFileReference] = set()
     unanalyzed_code_cells = 0
+    ignored_ipython_lines = 0
     path_aliases: dict[str, str] = {}
     for index, cell in enumerate(cells):
         if not isinstance(cell, dict):
@@ -295,11 +299,12 @@ def inspect_notebook(
             if outputs:
                 code_cells_with_outputs += 1
             source_text = source if isinstance(source, str) else "".join(source)
-            try:
-                syntax_tree = ast.parse(source_text)
-            except SyntaxError:
+            parsed = parse_cell(source_text)
+            if parsed is None:
                 unanalyzed_code_cells += 1
                 continue
+            syntax_tree, neutralized = parsed
+            ignored_ipython_lines += neutralized
 
             cell_number = index + 1
             for node in ast.walk(syntax_tree):
@@ -366,4 +371,5 @@ def inspect_notebook(
             )
         ),
         unanalyzed_code_cells=unanalyzed_code_cells,
+        ignored_ipython_lines=ignored_ipython_lines,
     )

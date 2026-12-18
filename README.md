@@ -219,8 +219,12 @@ Cette étape est prévue mais n'existe pas encore dans le code :
 - Les chemins construits dynamiquement (variables réaffectées, fonctions,
   `glob`…) ne sont pas vérifiés : ils sont listés comme « chemin dynamique,
   non vérifié ».
-- Les cellules utilisant une syntaxe non Python (magics `%`, commandes `!`…)
-  ne sont pas analysées ; elles sont seulement comptées et signalées.
+- Les lignes IPython (`%`, `!`, `?`) et les magiques de cellule `%%time`,
+  `%%timeit`, `%%capture` sont ignorées, et leur contenu n'est pas analysé
+  (par exemple `%time df = pd.read_csv(...)`) ; `inspect` les compte. Une
+  cellule commençant par une autre magique de cellule (`%%bash`, `%%sql`,
+  `%%writefile`…) n'est pas analysée ; elle est seulement comptée et
+  signalée.
 - L'ordre d'exécution réel des cellules n'est pas vérifié : l'analyse suit
   l'ordre du fichier.
 - La détection des accès fichiers repose sur une liste connue d'appels
