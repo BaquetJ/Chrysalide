@@ -62,9 +62,15 @@ def test_tout_accepte_ecrit_les_paquets_dans_l_ordre_des_modules(
     path = notebook("import yaml\nimport sklearn.ensemble\nimport PIL.Image\n")
     assert cli.main(["deps", str(path)]) == 0
     assert Path("requirements.txt").read_text(encoding="utf-8") == "pillow\nscikit-learn\npyyaml\n"
-    assert prompts == ["Accepter ? [o/n/m]"] * 3
+    assert prompts == ["Accepter ? [o = oui, n = non, m = modifier]"] * 3
     report = capsys.readouterr().out
     assert "LLM : non configuré (table et hypothèses)" in report
+    assert (
+        "\n\nModule importé : PIL\n"
+        "Paquet à installer : pillow\n"
+        "Proposé par : table de correspondances\n"
+        "Raison : Correspondance connue.\n"
+    ) in report
     assert (
         "requirements.txt écrit (3 paquets). Rien n'a été installé : pip install -r requirements.txt"
         in report
@@ -82,6 +88,16 @@ def test_tout_refuse_n_ecrit_aucun_fichier(
     assert cli.main(["deps", str(notebook("import PIL\nimport yaml")), "--output", str(output)]) == 0
     assert not output.exists()
     assert "Aucun paquet accepté, aucun fichier écrit." in capsys.readouterr().out
+
+
+def test_affiche_le_nom_identique_comme_une_hypothese_a_verifier(
+    notebook: Callable[[str], Path],
+    saisies: Callable[..., list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    saisies("n")
+    assert cli.main(["deps", str(notebook("import pandas"))]) == 0
+    assert "Proposé par : hypothèse (même nom que le module), à vérifier" in capsys.readouterr().out
 
 
 def test_modifier_redemande_un_nom_valide_et_ne_duplique_pas_le_paquet(
@@ -108,7 +124,7 @@ def test_modifier_puis_entree_vide_refuse_le_paquet(
     prompts = saisies("m", "")
     assert cli.main(["deps", str(notebook("import yaml")), "--output", str(output)]) == 0
     assert not output.exists()
-    assert prompts == ["Accepter ? [o/n/m]", "Autre nom de paquet :"]
+    assert prompts == ["Accepter ? [o = oui, n = non, m = modifier]", "Autre nom de paquet :"]
     assert "Aucun paquet accepté, aucun fichier écrit." in capsys.readouterr().out
 
 
@@ -233,7 +249,13 @@ def test_affiche_la_proposition_llm_et_l_hote_sans_la_cle(
     assert cli.main(["deps", str(notebook("import fitz")), "--output", str(output)]) == 0
     result = capsys.readouterr()
     assert "LLM : modele sur llm.example" in result.out
-    assert "fitz → pymupdf (llm) : Paquet proposé." in result.out
+    assert (
+        "\n\nModule importé : fitz\n"
+        "Paquet à installer : pymupdf\n"
+        "Proposé par : LLM, à vérifier\n"
+        "Raison : Paquet proposé.\n"
+    ) in result.out
+    assert f"{output} écrit (1 paquet)." in result.out
     assert "cle-factice" not in result.out + result.err
     assert output.read_text(encoding="utf-8") == "pymupdf\n"
 

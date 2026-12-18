@@ -142,9 +142,19 @@ def _is_interactive() -> bool:
 
 
 def _confirm_package(proposal: Proposal) -> str | None:
-    print(f"{proposal.module} → {proposal.package} ({proposal.origin}) : {proposal.justification}")
+    origin = {
+        "table": "table de correspondances",
+        "llm": "LLM, à vérifier",
+        "nom identique": "hypothèse (même nom que le module), à vérifier",
+    }[proposal.origin]
+    print(
+        f"\nModule importé : {proposal.module}\n"
+        f"Paquet à installer : {proposal.package}\n"
+        f"Proposé par : {origin}\n"
+        f"Raison : {proposal.justification}"
+    )
     while True:
-        choice = input("Accepter ? [o/n/m] ").strip().lower()
+        choice = input("Accepter ? [o = oui, n = non, m = modifier] ").strip().lower()
         if choice == "o":
             return proposal.package
         if choice in {"n", ""}:
@@ -169,8 +179,10 @@ def _write_requirements(output: Path, packages: Sequence[str]) -> None:
             print("Écrasement refusé, fichier inchangé.")
             return
         output.write_text(content, encoding="utf-8")
+    count = len(packages)
+    label = "paquet" if count == 1 else "paquets"
     print(
-        f"{output} écrit ({len(packages)} paquets). Rien n'a été installé : "
+        f"{output} écrit ({count} {label}). Rien n'a été installé : "
         f"pip install -r {output}"
     )
 

@@ -74,17 +74,8 @@ terminal.
 import à vérifier, puis écrit un `requirements.txt` avec les seules lignes
 validées. Rien n'est installé.
 
-Exemple réel avec Ollama en local et le modèle `qwen3.5:9b` :
-
 ```powershell
-python -m chrysalide deps examples\rapport_ventes.ipynb --output test_requirements.txt
-```
-
-```text
-LLM : qwen3.5:9b sur localhost
-pandas → pandas (llm) : Le nom du module pandas correspond exactement au nom du paquet disponible sur PyPI.
-Accepter ? [o/n/m] o
-test_requirements.txt écrit (1 paquets). Rien n'a été installé : pip install -r test_requirements.txt
+python -m chrysalide deps examples\rapport_ventes.ipynb --output requirements.txt
 ```
 
 Les propositions viennent, dans cet ordre :
@@ -119,9 +110,21 @@ et l'hypothèse du nom identique :
 | `CHRYSALIDE_LLM_TIMEOUT` | Facultatif. Délai d'attente en secondes (30 par défaut). |
 | `CHRYSALIDE_LLM_REASONING_EFFORT` | Facultatif. Envoyé tel quel au serveur (ex. `none` pour un modèle qui raisonne et renvoie une réponse vide). |
 
-Chaque proposition est affichée sous la forme
-`module → paquet (origine) : justification`, où l'origine est `table`, `llm`
-ou `nom identique`, puis Chrysalide demande `Accepter ? [o/n/m]` :
+Le module est le nom écrit après `import`, le paquet est le nom à donner à
+`pip install`, et les deux peuvent différer (`cv2` → `opencv-python`).
+
+Chaque proposition commence par une ligne vide, suivie de quatre lignes :
+
+```text
+Module importé : <module>
+Paquet à installer : <paquet>
+Proposé par : <origine>
+Raison : <justification>
+```
+
+L'origine est « table de correspondances », « LLM, à vérifier » ou
+« hypothèse (même nom que le module), à vérifier ». Chrysalide demande ensuite
+`Accepter ? [o = oui, n = non, m = modifier]` :
 
 - `o` accepte le paquet proposé ;
 - `n` (ou entrée vide) le refuse ;
