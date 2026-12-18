@@ -74,8 +74,33 @@ terminal.
 import à vérifier, puis écrit un `requirements.txt` avec les seules lignes
 validées. Rien n'est installé.
 
+Exemple réel avec Ollama en local et le modèle `qwen3.5:9b` (la formulation du LLM peut varier) :
+
 ```powershell
-python -m chrysalide deps examples\rapport_ventes.ipynb --output requirements.txt
+python -m chrysalide deps examples\imports_pieges.ipynb --output test_requirements.txt
+```
+
+```text
+LLM : qwen3.5:9b sur localhost
+
+Module importé : cv2
+Paquet à installer : opencv-python
+Proposé par : LLM, à vérifier
+Raison : Le module cv2 correspond aux bindings Python de la bibliothèque OpenCV, distribuée sous le nom opencv-python sur PyPI.
+Accepter ? [o = oui, n = non, m = modifier] o
+
+Module importé : serial
+Paquet à installer : pyserial
+Proposé par : LLM, à vérifier
+Raison : Le module serial est fourni par la bibliothèque pyserial, dont le nom du paquet sur PyPI est pyserial.
+Accepter ? [o = oui, n = non, m = modifier] o
+
+Module importé : sklearn
+Paquet à installer : scikit-learn
+Proposé par : table de correspondances
+Raison : Correspondance connue.
+Accepter ? [o = oui, n = non, m = modifier] o
+test_requirements.txt écrit (3 paquets). Rien n'a été installé : pip install -r test_requirements.txt
 ```
 
 Les propositions viennent, dans cet ordre :
