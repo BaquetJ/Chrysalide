@@ -10,7 +10,48 @@ from chrysalide.llm import (
     LlmError,
     OpenAiCompatibleClient,
     extract_message_content,
+    llm_environ,
 )
+
+
+def test_env_lit_les_cles_du_llm_et_le_terminal_est_prioritaire(tmp_path) -> None:
+    path = tmp_path / ".env"
+    path.write_text(
+        "\n# commentaire\nAUTRE=1\n"
+        'CHRYSALIDE_LLM_URL = "http://localhost:11434/v1"\n'
+        "CHRYSALIDE_LLM_MODEL='modele-fichier'\n"
+        "CHRYSALIDE_LLM_API_KEY=\n",
+        encoding="utf-8-sig",
+    )
+    environ = llm_environ(path, {"CHRYSALIDE_LLM_MODEL": "modele-terminal"})
+    assert environ == {
+        "CHRYSALIDE_LLM_URL": "http://localhost:11434/v1",
+        "CHRYSALIDE_LLM_MODEL": "modele-terminal",
+        "CHRYSALIDE_LLM_API_KEY": "",
+    }
+
+
+def test_env_absent_renvoie_l_environnement(tmp_path) -> None:
+    assert llm_environ(tmp_path / ".env", {"A": "1"}) == {"A": "1"}
+
+
+@pytest.mark.parametrize(
+    "line", ["CHRYSALIDE_LLM_API_KEY secret", 'CHRYSALIDE_LLM_API_KEY="secret', "CHRYSALIDE_LLM_A B=secret"]
+)
+def test_env_ligne_invalide_sans_afficher_la_valeur(tmp_path, line: str) -> None:
+    path = tmp_path / ".env"
+    path.write_text(f"AUTRE=1\n{line}\n", encoding="utf-8")
+    with pytest.raises(LlmError, match="ligne 2") as error:
+        llm_environ(path, {})
+    assert "secret" not in str(error.value)
+
+
+def test_env_illisible_sans_afficher_le_contenu(tmp_path) -> None:
+    path = tmp_path / ".env"
+    path.write_bytes(b"CHRYSALIDE_LLM_API_KEY=secret\xff\n")
+    with pytest.raises(LlmError, match="illisible") as error:
+        llm_environ(path, {})
+    assert "secret" not in str(error.value) and "xff" not in str(error.value)
 
 
 def test_from_env_retourne_none_sans_configuration():

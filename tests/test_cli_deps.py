@@ -11,7 +11,9 @@ from chrysalide.llm import LlmConfig
 
 
 @pytest.fixture(autouse=True)
-def sans_configuration_llm(monkeypatch: pytest.MonkeyPatch) -> None:
+def sans_configuration_llm(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # Un .env réel dans le dépôt ne doit pas configurer le LLM des tests.
+    monkeypatch.chdir(tmp_path)
     for suffix in ("URL", "MODEL", "API_KEY", "TIMEOUT", "REASONING_EFFORT"):
         monkeypatch.delenv(f"CHRYSALIDE_LLM_{suffix}", raising=False)
 
@@ -207,15 +209,22 @@ def test_aucun_import_a_verifier_dans_le_contexte_du_projet(
     assert "Aucun import à vérifier, aucun fichier écrit." in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("via_fichier", [False, True])
 def test_configuration_llm_invalide_sans_question(
+    via_fichier: bool,
     notebook: Callable[[str], Path],
     saisies: Callable[..., list[str]],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setenv("CHRYSALIDE_LLM_URL", "file:///x")
-    monkeypatch.setenv("CHRYSALIDE_LLM_MODEL", "modele")
+    if via_fichier:
+        (tmp_path / ".env").write_text(
+            "CHRYSALIDE_LLM_URL=file:///x\nCHRYSALIDE_LLM_MODEL=modele\n", encoding="utf-8"
+        )
+    else:
+        monkeypatch.setenv("CHRYSALIDE_LLM_URL", "file:///x")
+        monkeypatch.setenv("CHRYSALIDE_LLM_MODEL", "modele")
     output = tmp_path / "requirements.txt"
     prompts = saisies()
     with pytest.raises(SystemExit) as error:

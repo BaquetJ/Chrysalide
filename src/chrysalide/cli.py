@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from chrysalide.deps import Proposal, resolve_packages
-from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient
+from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient, llm_environ
 from chrysalide.notebook import NotebookFormatError, NotebookSummary, inspect_notebook
 from chrysalide.packages import is_valid_package_name
 from chrysalide.paths import PathProposal, propose_paths, replace_paths
@@ -385,7 +385,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             paths_parser.error("--output désigne le notebook d'origine, qui n'est jamais modifié.")
         return _run_paths(summary, output)
     try:
-        config = LlmConfig.from_env()
+        config = LlmConfig.from_env(llm_environ())
     except LlmError as error:
         deps_parser.error(str(error))
     return _run_deps(summary, arguments.output, config)

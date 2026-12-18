@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 _DEFAULT_TIMEOUT_SECONDS = 30.0
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -71,6 +72,40 @@ class LlmConfig:
             timeout=timeout,
             reasoning_effort=environ.get("CHRYSALIDE_LLM_REASONING_EFFORT") or None,
         )
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        # Le détail d'une erreur de décodage contient des octets du fichier.
+        reason = error.strerror if isinstance(error, OSError) else "encodage UTF-8 attendu"
+        raise LlmError(f"Fichier {path} illisible : {reason}.") from None
+    values = {}
+    for number, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line.startswith("CHRYSALIDE_LLM_"):
+            continue
+        key, separator, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if value[:1] in {'"', "'"}:
+            if len(value) < 2 or value[-1] != value[0]:
+                separator = ""
+            value = value[1:-1]
+        if not separator or not key.isidentifier():
+            # La valeur n'est jamais affichée : ce peut être une clé d'API.
+            raise LlmError(f"{path}, ligne {number} : attendu CHRYSALIDE_LLM_NOM=valeur.")
+        values[key] = value
+    return values
+
+
+def llm_environ(
+    path: Path = Path(".env"), environ: Mapping[str, str] = os.environ
+) -> dict[str, str]:
+    """Fusionne le fichier .env du dossier courant et l'environnement, prioritaire."""
+    values = _read_env_file(path) if path.exists() else {}
+    values.update(environ)
+    return values
 
 
 def extract_message_content(payload: object) -> str:

@@ -125,10 +125,15 @@ Les propositions viennent, dans cet ordre :
    explicitement qu'il ne connaît pas de paquet, aucun nom n'est proposé : le
    nom du module peut désigner un tout autre paquet sur PyPI (`Crypto`).
 
-Configuration du LLM par variables d'environnement (voir
-[`llm.py`](src/chrysalide/llm.py)) ; si `CHRYSALIDE_LLM_URL` ou
-`CHRYSALIDE_LLM_MODEL` manque, la commande fonctionne sans LLM, avec la table
-et l'hypothèse du nom identique :
+Configuration du LLM : la méthode conseillée est de copier
+[`.env.example`](.env.example) en `.env` dans le dossier d'où la commande est
+lancée, puis de l'adapter (`Copy-Item .env.example .env`). `.env` est ignoré
+par git ; seul celui du dossier courant est lu, jamais celui du dossier du
+notebook, et seules ses clés `CHRYSALIDE_LLM_*` sont prises en compte. Les
+mêmes variables peuvent aussi être définies dans le terminal, où elles sont
+prioritaires sur le fichier (voir [`llm.py`](src/chrysalide/llm.py)). Si
+`CHRYSALIDE_LLM_URL` ou `CHRYSALIDE_LLM_MODEL` manque, la commande fonctionne
+sans LLM, avec la table et l'hypothèse du nom identique :
 
 | Variable | Rôle |
 | --- | --- |

@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 
 from chrysalide.deps import Proposal, resolve_packages
-from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient
+from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient, llm_environ
 
 _DATA = Path(__file__).with_name("imports.json")
 
@@ -103,7 +103,7 @@ def _report(model: str, rows: list[dict]) -> str:
 
 def main() -> int:
     try:
-        config = LlmConfig.from_env()
+        config = LlmConfig.from_env(llm_environ())
     except LlmError as error:
         print(f"Configuration du LLM invalide : {error}", file=sys.stderr)
         return 1
