@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 import json
+import os
+import re
 import stat
 import sys
 from dataclasses import dataclass
@@ -11,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from chrysalide.cells import parse_cell
+
+REMOTE_FILE_AVAILABILITY = "adresse distante, non vérifiée"
 
 _READ_FUNCTIONS = {
     "read_csv",
@@ -121,6 +125,10 @@ def _file_availability(path_expression: str | None, notebook_directory: Path) ->
     if path_expression is None:
         return "chemin dynamique, non vérifié"
 
+    scheme = re.match(r"([a-zA-Z][a-zA-Z0-9+.-]+):[/\\]", path_expression)
+    if scheme is not None and scheme[1].lower() != "file":
+        return REMOTE_FILE_AVAILABILITY
+
     candidate = Path(path_expression)
     if not candidate.is_absolute():
         candidate = notebook_directory / candidate
@@ -132,6 +140,28 @@ def _file_availability(path_expression: str | None, notebook_directory: Path) ->
     except OSError:
         return "impossible à vérifier"
     return "présent à l'emplacement vérifié"
+
+
+def _track_file_production(
+    path_expression: str,
+    notebook_directory: Path,
+    operation: str,
+    cell_number: int,
+    availability: str,
+    produced_files: dict[Path, int],
+) -> str:
+    missing_read = operation == "lecture" and availability == "absent à l'emplacement vérifié"
+    if operation != "écriture" and not (missing_read and produced_files):
+        return availability
+
+    normalized = Path(os.path.normpath(notebook_directory / path_expression))
+    if operation == "écriture":
+        produced_files.setdefault(normalized, cell_number)
+    else:
+        producer = produced_files.get(normalized)
+        if producer is not None and producer < cell_number:
+            return f"produit par la cellule {producer}"
+    return availability
 
 
 def _import_groups(
@@ -172,6 +202,7 @@ def _file_reference(
     cell_number: int,
     path_aliases: dict[str, str],
     notebook_directory: Path,
+    produced_files: dict[Path, int],
 ) -> NotebookFileReference | None:
     function_name = _called_function_name(call)
     if function_name in _READ_FUNCTIONS:
@@ -224,14 +255,22 @@ def _file_reference(
     if path_node is None:
         return None
 
+    path_expression = _static_path_value(path_node, path_aliases)
+    availability = _file_availability(path_expression, notebook_directory)
+    if path_expression is not None and availability != REMOTE_FILE_AVAILABILITY:
+        availability = _track_file_production(
+            path_expression,
+            notebook_directory,
+            operation,
+            cell_number,
+            availability,
+            produced_files,
+        )
     return NotebookFileReference(
         expression=ast.unparse(path_node),
         operation=operation,
         cell_number=cell_number,
-        availability=_file_availability(
-            _static_path_value(path_node, path_aliases),
-            notebook_directory,
-        ),
+        availability=availability,
     )
 
 
@@ -273,6 +312,7 @@ def inspect_notebook(
     unanalyzed_code_cells = 0
     ignored_ipython_lines = 0
     path_aliases: dict[str, str] = {}
+    produced_files: dict[Path, int] = {}
     for index, cell in enumerate(cells):
         if not isinstance(cell, dict):
             raise NotebookFormatError(f"La cellule {index} doit être un objet JSON.")
@@ -321,6 +361,7 @@ def inspect_notebook(
                             cell_number,
                             path_aliases,
                             context_directory,
+                            produced_files,
                         )
                         if reference is not None:
                             file_references.add(reference)

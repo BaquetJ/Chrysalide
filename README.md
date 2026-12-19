@@ -25,6 +25,11 @@ imports à vérifier), fichiers lus et écrits détectés dans le code, chemins
 dynamiques à confirmer, et une checklist de reprise. Le code du notebook n'est
 jamais exécuté et le fichier n'est jamais modifié.
 
+Les adresses distantes, comme `https://` et `s3://`, ne sont pas vérifiées :
+la checklist invite à confirmer leur accès plutôt qu'à fournir un fichier.
+Si un fichier lu est absent mais qu'une cellule précédente l'écrit,
+`inspect` indique la première cellule qui le produit au lieu de le réclamer.
+
 Exemple sur le notebook fourni dans [`examples/`](examples/rapport_ventes.ipynb) :
 
 ```powershell

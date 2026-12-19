@@ -12,7 +12,12 @@ from urllib.parse import urlsplit
 
 from chrysalide.deps import Proposal, resolve_packages
 from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient, llm_environ
-from chrysalide.notebook import NotebookFormatError, NotebookSummary, inspect_notebook
+from chrysalide.notebook import (
+    REMOTE_FILE_AVAILABILITY,
+    NotebookFormatError,
+    NotebookSummary,
+    inspect_notebook,
+)
 from chrysalide.packages import is_valid_package_name
 from chrysalide.paths import PathProposal, propose_project_paths, replace_paths
 
@@ -79,6 +84,14 @@ def _format_summary(summary: NotebookSummary) -> str:
             + ", ".join(reference.expression for reference in missing_inputs)
         )
 
+    remote_addresses = [
+        reference.expression
+        for reference in summary.file_references
+        if reference.availability == REMOTE_FILE_AVAILABILITY
+    ]
+    if remote_addresses:
+        checklist.append("vérifier l'accès aux adresses distantes : " + ", ".join(remote_addresses))
+
     dynamic_references = [
         reference
         for reference in summary.file_references
@@ -99,7 +112,7 @@ def _format_summary(summary: NotebookSummary) -> str:
     uncertain_references = [
         reference
         for reference in to_confirm
-        if reference.availability != "chemin dynamique, non vérifié"
+        if reference.availability not in {"chemin dynamique, non vérifié", REMOTE_FILE_AVAILABILITY}
     ]
     if uncertain_references:
         checklist.append(

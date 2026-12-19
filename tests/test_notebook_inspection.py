@@ -6,6 +6,8 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+import pytest
+
 from chrysalide.cli import main
 from chrysalide.notebook import NotebookFormatError, inspect_notebook
 
@@ -429,6 +431,117 @@ class InspectNotebookTests(unittest.TestCase):
 
             with self.assertRaisesRegex(NotebookFormatError, "Type de cellule"):
                 inspect_notebook(path)
+
+
+def _notebook(tmp_path: Path, *sources: str, markdown: bool = False) -> Path:
+    cells = [{"cell_type": "markdown", "source": "# Analyse"}] if markdown else []
+    cells.extend({"cell_type": "code", "source": source} for source in sources)
+    path = tmp_path / "analyse.ipynb"
+    path.write_text(json.dumps({"nbformat": 4, "cells": cells}), encoding="utf-8")
+    return path
+
+
+def test_adresses_distantes_dans_une_checklist_dediee_sans_acces_disque(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    expressions = (
+        "'https://example.org/data.csv'",
+        "'s3://bucket/data.csv'",
+        "os.path.join('https://example.org', 'data.csv')",
+    )
+    path = _notebook(
+        tmp_path,
+        *(f"pd.read_csv({expression})" for expression in expressions),
+        "Path('https://example.org/config').is_file()",
+    )
+    root = tmp_path.resolve()
+    stat = Path.stat
+
+    def stat_du_projet(candidate: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        assert candidate in {root, tmp_path}
+        return stat(candidate, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat_du_projet)
+    assert main(["inspect", str(path)]) == 0
+    report = capsys.readouterr().out
+    for expression in (*expressions, "Path('https://example.org/config')"):
+        assert any(
+            f"- {expression} (cellule " in line and "adresse distante, non vérifiée" in line
+            for line in report.splitlines()
+        )
+        assert any(
+            "vérifier l'accès aux adresses distantes : " in line and expression in line
+            for line in report.splitlines()
+        )
+    assert "fournir ou corriger les fichiers lus absents" not in report
+    assert "confirmer le rôle des chemins" not in report
+
+
+def test_lettre_de_lecteur_windows_n_est_pas_une_adresse_distante(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    chemin = f"C:/{tmp_path.name}/chrysalide-absent.csv"
+    path = _notebook(tmp_path, f"pd.read_csv({chemin!r})")
+
+    assert main(["inspect", str(path)]) == 0
+    report = capsys.readouterr().out
+    assert f"{chemin!r} (cellule 1, absent à l'emplacement vérifié)" in report
+    assert f"fournir ou corriger les fichiers lus absents : {chemin!r}" in report
+    assert "vérifier l'accès aux adresses distantes" not in report
+
+
+def test_schema_file_n_est_pas_une_adresse_distante(tmp_path: Path) -> None:
+    path = _notebook(tmp_path, "pd.read_csv('file:///dossier/inter.csv')")
+
+    (reference,) = inspect_notebook(path).file_references
+    assert reference.availability in {
+        "absent à l'emplacement vérifié",
+        "impossible à vérifier",
+    }
+
+
+def test_premiere_cellule_productrice_indiquee_pour_une_lecture(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _notebook(
+        tmp_path,
+        "df.to_csv('./inter.csv')",
+        "df.to_csv('inter.csv')",
+        "fichier = 'inter.csv'\npd.read_csv(fichier)\npd.read_csv('sous/../inter.csv')",
+        "Path('inter.csv').is_file()",
+        markdown=True,
+    )
+
+    assert main(["inspect", str(path)]) == 0
+    report = capsys.readouterr().out
+    assert "fichier (cellule 4, produit par la cellule 2)" in report
+    assert "'sous/../inter.csv' (cellule 4, produit par la cellule 2)" in report
+    assert "Path('inter.csv') (cellule 5, absent à l'emplacement vérifié)" in report
+    assert "fournir ou corriger les fichiers lus absents" not in report
+
+
+@pytest.mark.parametrize("sources", [
+    ("df.to_csv('inter.csv')\npd.read_csv('inter.csv')",),
+    ("pd.read_csv('inter.csv')", "df.to_csv('inter.csv')"),
+    ("Path('inter.csv').is_file()", "pd.read_csv('inter.csv')"),
+])
+def test_lecture_absente_sans_ecriture_dans_une_cellule_precedente(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], sources: tuple[str, ...]
+) -> None:
+    path = _notebook(tmp_path, *sources)
+
+    assert main(["inspect", str(path)]) == 0
+    report = capsys.readouterr().out
+    assert "fournir ou corriger les fichiers lus absents : 'inter.csv'" in report
+    assert "produit par la cellule" not in report
+
+
+def test_fichier_produit_sur_le_disque_reste_present(tmp_path: Path) -> None:
+    (tmp_path / "inter.csv").touch()
+    path = _notebook(tmp_path, "df.to_csv('inter.csv')", "pd.read_csv('inter.csv')")
+
+    lecture = next(ref for ref in inspect_notebook(path).file_references if ref.operation == "lecture")
+    assert lecture.availability == "présent à l'emplacement vérifié"
 
 
 if __name__ == "__main__":
