@@ -94,7 +94,7 @@ class NotebookSummary:
 
 
 def _uncertain_path_names(trees: Iterable[ast.Module]) -> set[str]:
-    """Écarte les paramètres et les noms modifiés hors des affectations directes.
+    """Renvoie les noms des paramètres et ceux modifiés hors des affectations directes.
 
     Même une affectation simple dans une autre cellule ne rend pas ces noms fiables.
     """

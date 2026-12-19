@@ -1,8 +1,8 @@
 """Affiche les diagnostics, demande confirmation et écrit les fichiers de sortie.
 
 Sans proposition acceptée, rien n'est écrit ; un écrasement exige un accord
-distinct. La commande `paths` refuse une sortie qui désigne le notebook
-d'origine. Aucune commande n'exécute ses cellules ni n'installe de paquet.
+distinct. Les commandes `deps` et `paths` refusent une sortie qui désigne le
+notebook d'origine. Aucune commande n'exécute ses cellules ni n'installe de paquet.
 """
 
 from __future__ import annotations
@@ -423,15 +423,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if arguments.command == "inspect":
         print(_format_summary(summary))
         return 0
-    if arguments.command == "paths":
-        output = arguments.output or arguments.notebook.with_name(
+    output = arguments.output
+    if arguments.command == "paths" and output is None:
+        output = arguments.notebook.with_name(
             f"{arguments.notebook.stem}.chrysalide.ipynb"
         )
-        if output.exists() and output.samefile(arguments.notebook):
-            paths_parser.error("--output désigne le notebook d'origine, qui n'est jamais modifié.")
+    if output.exists() and output.samefile(arguments.notebook):
+        command_parser = paths_parser if arguments.command == "paths" else deps_parser
+        command_parser.error("--output désigne le notebook d'origine, qui n'est jamais modifié.")
+    if arguments.command == "paths":
         return _run_paths(summary, output)
     try:
         config = LlmConfig.from_env(llm_environ())
     except LlmError as error:
         deps_parser.error(str(error))
-    return _run_deps(summary, arguments.output, config)
+    return _run_deps(summary, output, config)

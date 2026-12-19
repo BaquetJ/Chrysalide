@@ -175,7 +175,8 @@ trouvé de paquet : le module est peut-être un fichier local. » et demande
 
 Le fichier n'est écrit qu'à la fin, un paquet par ligne, sans doublon et sans
 version épinglée : la version ne se déduit pas du code. `--output` choisit le
-fichier (`requirements.txt` par défaut) ; s'il existe déjà, Chrysalide demande
+fichier (`requirements.txt` par défaut). `deps` refuse un `--output` qui
+désigne le notebook d'origine. Pour tout autre fichier existant, Chrysalide demande
 `Écraser … ? [o/N]` et ne l'écrase qu'en réponse à `o`. Si aucun paquet n'est
 accepté, si l'entrée n'est pas interactive, en fin de saisie ou sur Ctrl+C,
 aucun fichier n'est écrit. L'option `--project-dir` fonctionne comme pour

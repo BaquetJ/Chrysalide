@@ -171,6 +171,36 @@ def test_ecrasement_requiert_un_oui_explicite(
     assert output.read_text(encoding="utf-8") == expected
 
 
+@pytest.mark.parametrize("chemin_indirect", [False, True])
+def test_refuse_une_sortie_qui_designe_le_notebook_d_origine(
+    chemin_indirect: bool,
+    notebook: Callable[[str], Path],
+    saisies: Callable[..., list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = notebook("import fitz")
+    original = path.read_bytes()
+    output = path
+    if chemin_indirect:
+        (path.parent / "sous").mkdir()
+        output = path.parent / "sous" / ".." / path.name
+    prompts = saisies()
+    monkeypatch.setattr(cli, "llm_environ", lambda: pytest.fail("Configuration LLM lue"))
+    monkeypatch.setattr(cli, "OpenAiCompatibleClient", lambda config: pytest.fail("LLM appelé"))
+
+    with pytest.raises(SystemExit) as error:
+        cli.main(["deps", str(path), "--output", str(output)])
+
+    assert error.value.code == 2
+    assert (
+        "chrysalide deps: error: --output désigne le notebook d'origine, qui n'est jamais modifié."
+        in capsys.readouterr().err
+    )
+    assert not prompts
+    assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize("interactive", [False, True])
 def test_entree_interrompue_n_ecrit_pas_les_acceptations_partielles(
     interactive: bool,
