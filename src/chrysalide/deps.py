@@ -1,4 +1,10 @@
-"""Résolution des imports à vérifier en propositions de paquets PyPI."""
+"""Propose des noms de paquets PyPI à partir des imports, sans installer de paquet.
+
+La table prime sur le LLM ; sans réponse exploitable, le nom du module sert
+d'hypothèse, sauf si le LLM s'est explicitement abstenu. Les réponses sont
+contrôlées sur la structure JSON, les modules demandés et le format des noms,
+pas sur l'existence des paquets ni sur leur correspondance réelle.
+"""
 
 from __future__ import annotations
 
@@ -51,6 +57,10 @@ def _parse_response(
     warnings: list[str],
     abstained: set[str],
 ) -> None:
+    """Trie les réponses en propositions valides, abstentions explicites et rejets.
+
+    Un champ `package` absent est un rejet ; seul `null` indique une abstention.
+    """
     fenced = _CODE_FENCE.search(text)
     if fenced:
         text = fenced.group(1)
@@ -102,6 +112,7 @@ def resolve_packages(
     reason = "LLM non configuré"
     if llm is not None:
         reason = "aucune réponse valide du LLM"
+        # Une réponse partielle ou invalide peut laisser des modules sans proposition.
         for _ in range(2):
             if not pending:
                 break

@@ -1,4 +1,10 @@
-"""Lecture et diagnostic structurel des notebooks Jupyter."""
+"""Dresse un bilan statique des cellules, des imports et des accès aux fichiers.
+
+Le notebook n'est ni exécuté ni modifié. Un premier passage prépare les arbres
+syntaxiques et repère les noms dont la valeur n'est pas fiable ; le second
+examine les accès aux fichiers. Un chemin non résolu est signalé comme
+dynamique plutôt que déclaré absent sans vérification.
+"""
 
 from __future__ import annotations
 
@@ -54,12 +60,12 @@ _PATH_ARGUMENT_NAMES = {
 
 
 class NotebookFormatError(ValueError):
-    """Raised when a file is not a supported Jupyter notebook."""
+    """Signale un fichier qui ne respecte pas le format Jupyter pris en charge."""
 
 
 @dataclass(frozen=True)
 class NotebookFileReference:
-    """A statically detected file access in a notebook code cell."""
+    """Accès à un fichier repéré sans exécuter la cellule de code."""
 
     expression: str
     operation: str
@@ -69,7 +75,7 @@ class NotebookFileReference:
 
 @dataclass(frozen=True)
 class NotebookSummary:
-    """Structural facts about a notebook, collected without executing it."""
+    """Bilan structurel du notebook, établi sans l'exécuter."""
 
     path: Path
     project_dir: Path
@@ -88,6 +94,10 @@ class NotebookSummary:
 
 
 def _uncertain_path_names(trees: Iterable[ast.Module]) -> set[str]:
+    """Écarte les paramètres et les noms modifiés hors des affectations directes.
+
+    Même une affectation simple dans une autre cellule ne rend pas ces noms fiables.
+    """
     names: set[str] = set()
     for tree in trees:
         direct_targets: set[ast.expr] = set()
@@ -110,6 +120,10 @@ def _uncertain_path_names(trees: Iterable[ast.Module]) -> set[str]:
 
 
 def _static_path_value(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Reconstitue un chemin à partir de chaînes et d'alias connus, sans évaluer le code.
+
+    Renvoie None dès qu'une partie ne relève pas des formes prises en charge.
+    """
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.Name):
@@ -144,6 +158,10 @@ def _static_path_value(node: ast.AST, aliases: dict[str, str]) -> str | None:
 
 
 def _file_availability(path_expression: str | None, notebook_directory: Path) -> str:
+    """Vérifie les chemins locaux résolus depuis le dossier de référence.
+
+    Distingue une absence constatée d'une erreur d'accès ou d'un chemin non vérifié.
+    """
     if path_expression is None:
         return "chemin dynamique, non vérifié"
 
@@ -172,6 +190,10 @@ def _track_file_production(
     availability: str,
     produced_files: dict[Path, int],
 ) -> str:
+    """Mémorise la première cellule qui écrit chaque chemin local.
+
+    Une lecture d'un fichier absent n'est expliquée que par une cellule précédente.
+    """
     missing_read = operation == "lecture" and availability == "absent à l'emplacement vérifié"
     if operation != "écriture" and not (missing_read and produced_files):
         return availability
@@ -181,6 +203,7 @@ def _track_file_production(
         produced_files.setdefault(normalized, cell_number)
     else:
         producer = produced_files.get(normalized)
+        # Dans la même cellule, l'analyse ne garantit pas que l'écriture précède la lecture.
         if producer is not None and producer < cell_number:
             return f"produit par la cellule {producer}"
     return availability
@@ -189,6 +212,11 @@ def _track_file_production(
 def _import_groups(
     imported_modules: set[str], notebook_directory: Path
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """Classe les imports entre bibliothèque standard, projet et autres, sans les charger.
+
+    Un import relatif est classé dans le projet ; pour un import absolu, seul
+    le nom racine sert à repérer un fichier ou un dossier local.
+    """
     standard_modules = set(sys.stdlib_module_names)
     standard: set[str] = set()
     project: set[str] = set()
@@ -226,6 +254,10 @@ def _file_reference(
     notebook_directory: Path,
     produced_files: dict[Path, int],
 ) -> NotebookFileReference | None:
+    """Caractérise un accès à partir du nom de l'appel, sans résoudre l'objet appelé.
+
+    Le chemin peut être porté par l'objet ou passé en argument selon l'appel reconnu.
+    """
     function_name = _called_function_name(call)
     if function_name in _READ_FUNCTIONS:
         operation = "lecture"
@@ -299,7 +331,10 @@ def _file_reference(
 def inspect_notebook(
     path: str | Path, *, project_dir: str | Path | None = None
 ) -> NotebookSummary:
-    """Inspect without execution, using project_dir or the notebook's parent as context."""
+    """Inspecte le notebook sans l'exécuter.
+
+    Le dossier de référence est celui du projet s'il est fourni, sinon celui du notebook.
+    """
     notebook_path = Path(path)
     try:
         notebook: Any = json.loads(notebook_path.read_text(encoding="utf-8"))
@@ -377,6 +412,7 @@ def inspect_notebook(
     uncertain_names = _uncertain_path_names(tree for _, tree in parsed_cells)
     path_aliases: dict[str, str] = {}
     produced_files: dict[Path, int] = {}
+    # Une réaffectation incertaine, même plus loin, doit écarter l'alias dès le départ.
     for cell_number, syntax_tree in parsed_cells:
         for statement in syntax_tree.body:
             for node in ast.walk(statement):

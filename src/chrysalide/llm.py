@@ -1,4 +1,10 @@
-"""Client minimal pour une API compatible OpenAI (/v1/chat/completions)."""
+"""Appelle une API compatible OpenAI avec la seule bibliothèque standard.
+
+Le fichier `.env` du dossier courant est facultatif et l'environnement prime.
+La clé est masquée dans la représentation de la configuration et n'est pas
+affichée dans les erreurs de lecture du fichier. Avec une clé, HTTP n'est
+autorisé que pour un hôte de bouclage. Le client n'interprète pas les propositions.
+"""
 
 from __future__ import annotations
 
@@ -75,6 +81,10 @@ class LlmConfig:
 
 
 def _read_env_file(path: Path) -> dict[str, str]:
+    """Lit les affectations `CHRYSALIDE_LLM_` sans interpréter le fichier comme du shell.
+
+    En cas de syntaxe invalide, signale la ligne sans afficher son contenu.
+    """
     try:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as error:

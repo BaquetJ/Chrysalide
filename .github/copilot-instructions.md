@@ -11,7 +11,9 @@
 - Annotations de type sur les signatures, sans plus.
 
 ## Commentaires et docstrings
-- Docstring d'une ligne pour les fonctions publiques, sans sections Args/Returns/Raises.
+- Docstring de module : son rôle, ce qu'il ne fait pas, et les choix de conception utiles, en 3 à 8 lignes.
+- Docstring d'une à trois phrases pour toute fonction publique, et pour une fonction privée dont le rôle ou les règles ne se déduisent pas du nom. Pas de sections Args/Returns/Raises.
+- Docstrings et commentaires en français.
 - Un commentaire explique pourquoi, jamais ce que fait la ligne suivante.
 - Pas d'émoji, pas de bannière, pas de commentaire « # Étape 1 : … ».
 

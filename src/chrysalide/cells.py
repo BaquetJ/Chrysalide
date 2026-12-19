@@ -1,4 +1,9 @@
-"""Analyse du code d'une cellule en neutralisant les lignes IPython."""
+"""Prépare le code des cellules pour l'analyse syntaxique Python.
+
+Les commandes IPython ne relèvent pas de la syntaxe Python standard.
+Seules les formes reconnues sont neutralisées, après un échec de l'analyse
+et sans changer le nombre de lignes. Aucune commande n'est exécutée.
+"""
 
 import ast
 import re
@@ -10,6 +15,10 @@ _CELL_MAGIC = re.compile(r"%%(\w+)")
 
 
 def _neutralize(line: str, is_first: bool) -> str | None:
+    """Remplace une commande reconnue par du Python sans exécuter la commande.
+
+    Seules les magies de cellule dont le corps reste analysable sont admises en tête.
+    """
     content = line.rstrip("\r\n")
     ending = line[len(content):]
     if is_first and (cell_magic := _CELL_MAGIC.match(content)):

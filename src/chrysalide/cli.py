@@ -1,4 +1,9 @@
-"""Interface en ligne de commande de Chrysalide."""
+"""Affiche les diagnostics, demande confirmation et écrit les fichiers de sortie.
+
+Sans proposition acceptée, rien n'est écrit ; un écrasement exige un accord
+distinct. La commande `paths` refuse une sortie qui désigne le notebook
+d'origine. Aucune commande n'exécute ses cellules ni n'installe de paquet.
+"""
 
 from __future__ import annotations
 
@@ -23,6 +28,10 @@ from chrysalide.paths import PathProposal, propose_project_paths, replace_paths
 
 
 def _format_summary(summary: NotebookSummary) -> str:
+    """Présente les entrées et sorties probables et les points à vérifier.
+
+    Un accès non classé ou un chemin dynamique reste à confirmer.
+    """
     lines = [
         f"Notebook : {summary.path}",
         f"Dossier de référence : {summary.project_dir}",
@@ -172,6 +181,10 @@ def _ask_package(prompt: str) -> str | None:
 
 
 def _confirm_package(proposal: Proposal) -> str | None:
+    """Soumet la proposition et sa provenance à validation ou à correction.
+
+    Si aucun paquet n'est proposé, laisse la personne saisir un nom ou passer.
+    """
     if proposal.origin == "aucun paquet":
         print(f"\nModule importé : {proposal.module}\n{proposal.justification}")
         return _ask_package("Nom du paquet (Entrée pour ignorer) : ")
@@ -197,6 +210,10 @@ def _confirm_package(proposal: Proposal) -> str | None:
 
 
 def _write_file(output: Path, content: str) -> bool:
+    """Crée le fichier sans écraser l'existant, sauf accord explicite.
+
+    Renvoie False si l'écrasement est refusé.
+    """
     try:
         with output.open("x", encoding="utf-8") as stream:
             stream.write(content)
@@ -220,6 +237,10 @@ def _write_requirements(output: Path, packages: Sequence[str]) -> None:
 
 
 def _run_deps(summary: NotebookSummary, output: Path, config: LlmConfig | None) -> int:
+    """Soumet les paquets à validation en mode interactif, sans les installer.
+
+    Seuls les noms acceptés sont écrits, après dédoublonnage par nom normalisé.
+    """
     if config is None:
         print("LLM : non configuré (table et hypothèses)")
     else:
@@ -260,6 +281,7 @@ def _run_deps(summary: NotebookSummary, output: Path, config: LlmConfig | None) 
 
 
 def _confirm_path(cell_number: int, text: str, proposal: PathProposal) -> bool:
+    """Demande l'accord sur un aperçu avant/après, en signalant les chemins déduits."""
     replaced = replace_paths(text, [proposal])
     line_start = text.rfind("\n", 0, proposal.start) + 1
     line_end = text.find("\n", proposal.end)
@@ -286,6 +308,10 @@ def _cell_text(cell: dict) -> str:
 
 
 def _ask_replacements(cells: list, project_dir: Path) -> int:
+    """Applique en mémoire les seuls remplacements acceptés dans les cellules de code.
+
+    Préserve la forme de la source : texte ou liste de lignes.
+    """
     accepted = 0
     for index, cell in enumerate(cells):
         if cell["cell_type"] != "code":
@@ -310,6 +336,10 @@ def _ask_replacements(cells: list, project_dir: Path) -> int:
 
 
 def _run_paths(summary: NotebookSummary, output: Path) -> int:
+    """Prépare une copie du notebook et ne l'écrit que si un remplacement est accepté.
+
+    Refuse une entrée non interactive si des propositions doivent être validées.
+    """
     notebook = json.loads(summary.path.read_text(encoding="utf-8"))
     if summary.unanalyzed_code_cells:
         print(
@@ -362,6 +392,7 @@ def _add_notebook_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Analyse les arguments et lance le diagnostic ou la commande de reprise demandée."""
     parser = argparse.ArgumentParser(prog="chrysalide")
     subparsers = parser.add_subparsers(dest="command", required=True)
     inspect_parser = subparsers.add_parser("inspect", help="Résumer un notebook sans l'exécuter.")

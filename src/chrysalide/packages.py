@@ -1,4 +1,9 @@
-"""Correspondances connues entre modules importés et paquets PyPI."""
+"""Réunit les correspondances non ambiguës entre modules et paquets PyPI.
+
+Un même import peut être fourni par plusieurs paquets : ces cas restent hors
+de la table pour ne pas présenter une hypothèse comme une certitude.
+La validation porte sur la forme du nom, sans interroger PyPI.
+"""
 
 from __future__ import annotations
 

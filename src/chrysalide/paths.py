@@ -1,4 +1,9 @@
-"""Détection statique des chemins propres à une machine."""
+"""Détecte les chemins propres à une machine, propose et applique des remplacements.
+
+`propose_paths` relativise les chemins sous le projet sans accès disque ;
+`propose_project_paths` cherche aussi sur disque les fins de chemins non résolus.
+Les remplacements portent sur le texte des cellules, sans écrire de fichier.
+"""
 
 import ast
 import re
@@ -21,6 +26,7 @@ class PathProposal:
 
 
 def _string_literals(tree: ast.AST) -> Iterator[tuple[ast.Constant, str]]:
+    """Relève les chaînes littérales hors des f-strings, qui ne sont pas réécrites."""
     pending = [tree]
     while pending:
         node = pending.pop()
@@ -32,6 +38,10 @@ def _string_literals(tree: ast.AST) -> Iterator[tuple[ast.Constant, str]]:
 
 
 def _machine_path(value: str) -> PurePath | None:
+    """Reconnaît les lecteurs Windows et certains préfixes Unix liés à une machine.
+
+    Interprète chaque chemin dans son propre format, quel que soit le système hôte.
+    """
     if re.match(r"[A-Za-z]:[\\/]", value):
         return PureWindowsPath(value)
     if value.startswith(("/home/", "/Users/", "/content/drive/")):
@@ -40,6 +50,10 @@ def _machine_path(value: str) -> PurePath | None:
 
 
 def _relative_path(path: PurePath, project_dir: PurePath, original: str) -> str | None:
+    """Relativise seulement un chemin de même format situé sous le projet, sans `..`.
+
+    Conserve un séparateur final s'il était présent dans le chemin d'origine.
+    """
     windows = isinstance(path, PureWindowsPath)
     if windows != isinstance(project_dir, PureWindowsPath):
         return None
@@ -53,12 +67,15 @@ def _relative_path(path: PurePath, project_dir: PurePath, original: str) -> str 
 
 
 def _offset(source: str, line_starts: list[int], line: int, byte_column: int) -> int:
+    """Convertit une position de l'arbre syntaxique en indice dans le texte de la cellule."""
     start = line_starts[line - 1]
+    # L'AST compte les colonnes en octets UTF-8, alors que le découpage se fait en caractères.
     line_bytes = source[start:line_starts[line]].encode("utf-8")
     return start + len(line_bytes[:byte_column].decode("utf-8"))
 
 
 def _literal(old_literal: str, value: str) -> str:
+    """Reforme le littéral en gardant ses guillemets et, si possible, son préfixe brut."""
     match = re.match(r"([A-Za-z]*)('''|\"\"\"|'|\")", old_literal)
     assert match is not None
     prefix, quote = match.groups()
@@ -72,6 +89,7 @@ def _literal(old_literal: str, value: str) -> str:
 
 def replace_paths(source: str, proposals: Iterable[PathProposal]) -> str:
     """Remplace les littéraux par leur chemin relatif ; les propositions sans chemin sont ignorées."""
+    # Partir de la fin évite de décaler les bornes des remplacements encore à faire.
     for proposal in sorted(proposals, key=lambda proposal: proposal.start, reverse=True):
         if proposal.relative is None:
             continue
@@ -106,6 +124,10 @@ def propose_paths(source: str, project_dir: PurePath) -> tuple[PathProposal, ...
 
 
 def _deduce_path(original: str, project_dir: Path) -> str | None:
+    """Retient le plus long suffixe du chemin qui existe sous le projet.
+
+    Un séparateur final impose de trouver un dossier, pas un fichier.
+    """
     path = _machine_path(original)
     assert path is not None
     parts = path.parts[1:]
