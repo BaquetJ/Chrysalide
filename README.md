@@ -199,19 +199,23 @@ autres chemins commençant par `/` sont ignorés.
 Exemple réel :
 
 ```powershell
-python -m chrysalide paths C:\dev\demo_ventes\analyse.ipynb
+python -m chrysalide paths C:\dev\demo_reprise\analyse.ipynb
 ```
 
 ```text
 
 Cellule 1
-- DOSSIER = "C:/dev/demo_ventes/data/"
+- DOSSIER = "C:/Users/alice/ventes/data/"
 + DOSSIER = "data/"
+Déduit de la fin du chemin, trouvée dans le projet : à vérifier.
 Accepter ? [o = oui, n = non] o
 
 Cellule 1 : D:/partage/clients.csv : hors du dossier du projet, à remplacer à la main.
-C:\dev\demo_ventes\analyse.chrysalide.ipynb écrit (1 remplacement). L'original n'a pas été modifié.
-Les chemins relatifs supposent une exécution depuis C:\dev\demo_ventes.
+C:\dev\demo_reprise\analyse.chrysalide.ipynb écrit (1 remplacement). L'original n'a pas été modifié.
+Les chemins relatifs supposent une exécution depuis C:\dev\demo_reprise.
+Vérification de la copie (analyse statique, sans l'exécuter) :
+  Fichiers lus absents : 2 avant, 1 après
+  - 'D:/partage/clients.csv' (cellule 1)
 ```
 
 Un chemin sous le dossier du projet est relativisé même si sa cible n'existe
@@ -232,12 +236,12 @@ métadonnées sont conservées. Comme pour `deps`, un fichier existant n'est
 accepté, si l'entrée n'est pas interactive, en fin de saisie ou sur Ctrl+C.
 `--project-dir` fixe le dossier du projet, comme pour `inspect`.
 
-## Feuille de route (non implémenté)
-
-Cette étape est prévue mais n'existe pas encore dans le code :
-
-1. **Vérification** : Chrysalide relancera l'inspection après chaque
-   modification acceptée.
+Après l'écriture, `paths` inspecte la copie sans l'exécuter, depuis le même
+dossier de référence, même si `--output` place la copie ailleurs. Un seul
+bilan compare le nombre de fichiers lus absents avant et après. Il liste les
+lectures encore absentes avec leur expression et leur numéro de cellule,
+puis indique le nombre de chemins dynamiques non vérifiés s'il est non nul.
+Sans copie écrite, aucun bilan n'est affiché.
 
 ## Limites actuelles
 

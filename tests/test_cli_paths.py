@@ -222,3 +222,99 @@ def test_chemin_deduit_sans_entree_interactive_n_ecrit_aucun_fichier(
     assert "Entrée non interactive, aucun fichier écrit." in capsys.readouterr().err
     assert not path.with_name("exemple.chrysalide.ipynb").exists()
     assert path.read_bytes() == original
+
+
+def test_bilan_chemin_deduit_sans_fichier_encore_absent(
+    notebook: Callable[..., Path],
+    saisies: Callable[..., list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = notebook('pd.read_csv("/home/alice/autre/ventes.csv")')
+    (path.parent / "ventes.csv").touch()
+    saisies("o")
+
+    assert cli.main(["paths", str(path)]) == 0
+    assert capsys.readouterr().out.endswith(
+        "Vérification de la copie (analyse statique, sans l'exécuter) :\n"
+        "  Fichiers lus absents : 1 avant, 0 après\n"
+    )
+
+
+def test_bilan_liste_seulement_la_lecture_hors_projet_encore_absente(
+    notebook: Callable[..., Path],
+    saisies: Callable[..., list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = notebook(
+        'pd.read_csv("/home/alice/autre/ventes.csv")',
+        'pd.read_csv("/home/alice/partage/clients.csv")\n'
+        'ventes.to_csv("synthese.csv")',
+    )
+    (path.parent / "ventes.csv").touch()
+    saisies("o")
+
+    assert cli.main(["paths", str(path)]) == 0
+    report = capsys.readouterr().out
+    assert report.count("Vérification de la copie") == 1
+    assert report.endswith(
+        "  Fichiers lus absents : 2 avant, 1 après\n"
+        "  - '/home/alice/partage/clients.csv' (cellule 2)\n"
+    )
+
+
+def test_bilan_de_la_copie_deplacee_garde_le_dossier_du_projet(
+    notebook: Callable[..., Path],
+    saisies: Callable[..., list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = notebook('pd.read_csv("/home/alice/autre/ventes.csv")')
+    project = path.parent / "projet"
+    project.mkdir()
+    (project / "ventes.csv").touch()
+    output = path.parent / "sortie" / "copie.ipynb"
+    output.parent.mkdir()
+    saisies("o")
+
+    assert cli.main(
+        ["paths", str(path), "--project-dir", str(project), "--output", str(output)]
+    ) == 0
+    assert capsys.readouterr().out.endswith("  Fichiers lus absents : 1 avant, 0 après\n")
+    assert output.is_file()
+
+
+def test_bilan_compte_les_chemins_dynamiques_en_lecture_et_en_ecriture(
+    notebook: Callable[..., Path],
+    saisies: Callable[..., list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = notebook(
+        'pd.read_csv("/home/alice/autre/ventes.csv")\n'
+        'pd.read_csv(entree)\n'
+        'ventes.to_csv(sortie)',
+    )
+    (path.parent / "ventes.csv").touch()
+    saisies("o")
+
+    assert cli.main(["paths", str(path)]) == 0
+    assert capsys.readouterr().out.endswith(
+        "  Fichiers lus absents : 1 avant, 0 après\n"
+        "  Chemins dynamiques, non vérifiés : 2\n"
+    )
+
+
+@pytest.mark.parametrize("reponses", [("n",), ("o", "n")])
+def test_pas_de_bilan_si_la_copie_existante_reste_inchangee(
+    notebook: Callable[..., Path],
+    saisies: Callable[..., list[str]],
+    capsys: pytest.CaptureFixture[str],
+    reponses: tuple[str, ...],
+) -> None:
+    path = notebook('pd.read_csv("/home/alice/autre/ventes.csv")')
+    (path.parent / "ventes.csv").touch()
+    output = path.with_name("exemple.chrysalide.ipynb")
+    output.write_text("deja-present", encoding="utf-8")
+    saisies(*reponses)
+
+    assert cli.main(["paths", str(path)]) == 0
+    assert "Vérification de la copie" not in capsys.readouterr().out
+    assert output.read_text(encoding="utf-8") == "deja-present"

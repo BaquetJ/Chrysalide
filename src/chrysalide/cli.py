@@ -19,12 +19,22 @@ from chrysalide.deps import Proposal, resolve_packages
 from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient, llm_environ
 from chrysalide.notebook import (
     REMOTE_FILE_AVAILABILITY,
+    NotebookFileReference,
     NotebookFormatError,
     NotebookSummary,
     inspect_notebook,
 )
 from chrysalide.packages import is_valid_package_name
 from chrysalide.paths import PathProposal, propose_project_paths, replace_paths
+
+
+def _missing_inputs(summary: NotebookSummary) -> list[NotebookFileReference]:
+    return [
+        reference
+        for reference in summary.file_references
+        if reference.operation == "lecture"
+        and reference.availability == "absent à l'emplacement vérifié"
+    ]
 
 
 def _format_summary(summary: NotebookSummary) -> str:
@@ -82,11 +92,7 @@ def _format_summary(summary: NotebookSummary) -> str:
             lines.append("  Aucun détecté.")
 
     checklist: list[str] = []
-    missing_inputs = [
-        reference
-        for reference in inputs
-        if reference.availability == "absent à l'emplacement vérifié"
-    ]
+    missing_inputs = _missing_inputs(summary)
     if missing_inputs:
         checklist.append(
             "fournir ou corriger les fichiers lus absents : "
@@ -335,6 +341,22 @@ def _ask_replacements(cells: list, project_dir: Path) -> int:
     return accepted
 
 
+def _print_paths_report(original: NotebookSummary, copy: NotebookSummary) -> None:
+    """Compare les lectures absentes et signale les chemins dynamiques de la copie."""
+    before = len(_missing_inputs(original))
+    missing = _missing_inputs(copy)
+    print("Vérification de la copie (analyse statique, sans l'exécuter) :")
+    print(f"  Fichiers lus absents : {before} avant, {len(missing)} après")
+    for reference in missing:
+        print(f"  - {reference.expression} (cellule {reference.cell_number})")
+    dynamic = sum(
+        reference.availability == "chemin dynamique, non vérifié"
+        for reference in copy.file_references
+    )
+    if dynamic:
+        print(f"  Chemins dynamiques, non vérifiés : {dynamic}")
+
+
 def _run_paths(summary: NotebookSummary, output: Path) -> int:
     """Prépare une copie du notebook et ne l'écrit que si un remplacement est accepté.
 
@@ -376,6 +398,12 @@ def _run_paths(summary: NotebookSummary, output: Path) -> int:
     label = "remplacement" if accepted == 1 else "remplacements"
     print(f"{output} écrit ({accepted} {label}). L'original n'a pas été modifié.")
     print(f"Les chemins relatifs supposent une exécution depuis {summary.project_dir}.")
+    try:
+        copy = inspect_notebook(output, project_dir=summary.project_dir)
+    except (OSError, NotebookFormatError) as error:
+        print(f"Impossible d'inspecter la copie du notebook : {error}", file=sys.stderr)
+        return 1
+    _print_paths_report(summary, copy)
     return 0
 
 
