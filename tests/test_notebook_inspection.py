@@ -441,6 +441,84 @@ def _notebook(tmp_path: Path, *sources: str, markdown: bool = False) -> Path:
     return path
 
 
+@pytest.mark.parametrize(("expression", "fichier"), [
+    ("DOSSIER + 'ventes.csv'", "data/ventes.csv"),
+    ("DOSSIER + 'ventes' + '.csv'", "data/ventes.csv"),
+    ("f'{DOSSIER}ventes.csv'", "data/ventes.csv"),
+    ("Path(DOSSIER + 'ventes.csv')", "data/ventes.csv"),
+    ("os.path.join('data', f'{NOM}.csv')", "data/ventes.csv"),
+    ("f'{{x}}.csv'", "{x}.csv"),
+])
+def test_chemin_construit_a_partir_de_chaines_connues_est_verifie(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], expression: str, fichier: str
+) -> None:
+    cible = tmp_path / fichier
+    cible.parent.mkdir(exist_ok=True)
+    cible.touch()
+    path = _notebook(tmp_path, f"DOSSIER = 'data/'\nNOM = 'ventes'\npd.read_csv({expression})")
+
+    assert main(["inspect", str(path)]) == 0
+    report = capsys.readouterr().out
+    assert f"{expression} (cellule 1, présent à l'emplacement vérifié)" in report
+
+
+@pytest.mark.parametrize(("expression", "affectations"), [
+    ("f'{DOSSIER!r}ventes.csv'", "DOSSIER = 'data/'"),
+    ("f'{DOSSIER!s}ventes.csv'", "DOSSIER = 'data/'"),
+    ("f'{DOSSIER:>9}ventes.csv'", "DOSSIER = 'data/'"),
+    ("f'{DOSSIER:}ventes.csv'", "DOSSIER = 'data/'"),
+    ("f'{DOSSIER}{nom}.csv'", "DOSSIER = 'data/'"),
+    ("DOSSIER + str(1)", "DOSSIER = 'data/'"),
+    ("f'{DOSSIER.upper()}x'", "DOSSIER = 'data/'"),
+    ("f'data_{annee}.csv'", "annee = 2024"),
+    ("f'{DOSSIER}ventes.csv'", "DOSSIER = 'data/'\nif condition:\n    DOSSIER = 'autre/'"),
+])
+def test_chemin_construit_avec_une_partie_non_resolue_reste_dynamique(
+    tmp_path: Path, expression: str, affectations: str
+) -> None:
+    path = _notebook(tmp_path, affectations, f"pd.read_csv({expression})")
+
+    (reference,) = inspect_notebook(path).file_references
+    assert reference.availability == "chemin dynamique, non vérifié"
+
+
+@pytest.mark.parametrize("constructeur", ["Path", "pathlib.Path"])
+@pytest.mark.parametrize(("separateur", "fichier"), [
+    ("", "dataventes.csv"),
+    ("/", "data/ventes.csv"),
+])
+def test_path_dans_une_f_string_retire_le_separateur_final(
+    tmp_path: Path, constructeur: str, separateur: str, fichier: str
+) -> None:
+    cible = tmp_path / fichier
+    cible.parent.mkdir(exist_ok=True)
+    cible.touch()
+    path = _notebook(tmp_path, f"""pd.read_csv(f"{{{constructeur}('data/')}}{separateur}ventes.csv")""")
+
+    (reference,) = inspect_notebook(path).file_references
+    assert reference.availability == "présent à l'emplacement vérifié"
+
+
+def test_adresse_distante_construite_par_concatenation(tmp_path: Path) -> None:
+    path = _notebook(tmp_path, "BASE = 'https://exemple.org/'\npd.read_csv(BASE + 'a.csv')")
+
+    (reference,) = inspect_notebook(path).file_references
+    assert reference.availability == "adresse distante, non vérifiée"
+
+
+def test_fichier_ecrit_par_concatenation_puis_lu_par_f_string(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _notebook(
+        tmp_path,
+        "DOSSIER = 'data/'\ndf.to_csv(DOSSIER + 'ventes.csv')",
+        "pd.read_csv(f'{DOSSIER}ventes.csv')",
+    )
+
+    assert main(["inspect", str(path)]) == 0
+    assert "f'{DOSSIER}ventes.csv' (cellule 2, produit par la cellule 1)" in capsys.readouterr().out
+
+
 def test_adresses_distantes_dans_une_checklist_dediee_sans_acces_disque(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

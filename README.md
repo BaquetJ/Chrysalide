@@ -240,9 +240,11 @@ Cette étape est prévue mais n'existe pas encore dans le code :
 
 ## Limites actuelles
 
-- Les chemins construits dynamiquement (variables réaffectées, fonctions,
-  `glob`…) ne sont pas vérifiés : ils sont listés comme « chemin dynamique,
-  non vérifié ».
+- Les concaténations avec `+` et les f-strings sans conversion ni format
+  sont vérifiées si toutes leurs parties sont résolues statiquement.
+  Si une partie est inconnue (appel non reconnu, variable douteuse, entier…),
+  ou si la f-string utilise une conversion ou un format, le chemin est
+  listé comme « chemin dynamique, non vérifié ».
 - Un chemin qui dépend d'un nom affecté autrement que par une affectation
   directe au premier niveau d'une cellule, supprimé ou utilisé comme
   paramètre est considéré comme dynamique, même avant cette modification.

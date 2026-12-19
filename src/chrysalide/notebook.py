@@ -114,33 +114,32 @@ def _static_path_value(node: ast.AST, aliases: dict[str, str]) -> str | None:
         return node.value
     if isinstance(node, ast.Name):
         return aliases.get(node.id)
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "Path"
-        and len(node.args) == 1
-    ):
-        return _static_path_value(node.args[0], aliases)
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and ast.unparse(node.func) == "pathlib.Path"
-        and len(node.args) == 1
-    ):
-        return _static_path_value(node.args[0], aliases)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div)):
         left = _static_path_value(node.left, aliases)
         right = _static_path_value(node.right, aliases)
         if left is not None and right is not None:
-            return str(Path(left) / right)
-    if isinstance(node, ast.Call) and ast.unparse(node.func) in {
-        "os.path.join",
-        "ntpath.join",
-        "posixpath.join",
-    }:
-        parts = [_static_path_value(argument, aliases) for argument in node.args]
-        if parts and all(part is not None for part in parts):
-            return str(Path(parts[0]).joinpath(*parts[1:]))
+            return left + right if isinstance(node.op, ast.Add) else str(Path(left) / right)
+    if isinstance(node, ast.JoinedStr):
+        fragments: list[str] = []
+        for part in node.values:
+            if isinstance(part, ast.FormattedValue):
+                if part.conversion != -1 or part.format_spec is not None:
+                    return None
+                part = part.value
+            fragment = _static_path_value(part, aliases)
+            if fragment is None:
+                return None
+            fragments.append(fragment)
+        return "".join(fragments)
+    if isinstance(node, ast.Call):
+        function = ast.unparse(node.func)
+        if function in {"Path", "pathlib.Path"} and len(node.args) == 1:
+            value = _static_path_value(node.args[0], aliases)
+            return str(Path(value)) if value is not None else None
+        if function in {"os.path.join", "ntpath.join", "posixpath.join"}:
+            parts = [_static_path_value(argument, aliases) for argument in node.args]
+            if parts and all(part is not None for part in parts):
+                return str(Path(parts[0]).joinpath(*parts[1:]))
     return None
 
 
