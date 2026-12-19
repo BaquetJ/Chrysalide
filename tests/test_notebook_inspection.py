@@ -544,5 +544,69 @@ def test_fichier_produit_sur_le_disque_reste_present(tmp_path: Path) -> None:
     assert lecture.availability == "présent à l'emplacement vérifié"
 
 
+@pytest.mark.parametrize("sources", [
+    ("for f in fichiers:\n    pd.read_csv(f)",),
+    ("if condition:\n    f = 'b.csv'", "pd.read_csv(f)"),
+    ("with ressource() as f:\n    pass", "pd.read_csv(f)"),
+    ("def changer():\n    f = 'b.csv'", "pd.read_csv(f)"),
+    ("f += suffixe", "pd.read_csv(f)"),
+    ("pd.read_csv(f)", "del f"),
+    ("(f := 'b.csv')", "pd.read_csv(f)"),
+    ("[x for f in fichiers]", "pd.read_csv(f)"),
+    ("f, g = fichiers", "pd.read_csv(f)"),
+    ("def lire(f):\n    pd.read_csv(f)",),
+    ("lambda f: pd.read_csv(f)",),
+])
+def test_affectation_douteuse_rend_le_chemin_dynamique(
+    tmp_path: Path, sources: tuple[str, ...]
+) -> None:
+    path = _notebook(tmp_path, "f = 'a.csv'", *sources)
+
+    (reference,) = inspect_notebook(path).file_references
+    assert reference.availability == "chemin dynamique, non vérifié"
+
+
+def test_affectations_simples_restent_resolues_dans_l_ordre(tmp_path: Path) -> None:
+    (tmp_path / "a.csv").touch()
+    path = _notebook(
+        tmp_path,
+        "a = b = 'a.csv'\na: str = 'b.csv'",
+        "for ligne in lignes:\n    pd.read_csv(a)\n    pd.read_csv(b)",
+        "a = 'a.csv'\npd.read_csv(a)",
+    )
+
+    references = inspect_notebook(path).file_references
+    assert [(ref.cell_number, ref.expression, ref.availability) for ref in references] == [
+        (2, "a", "absent à l'emplacement vérifié"),
+        (2, "b", "présent à l'emplacement vérifié"),
+        (3, "a", "présent à l'emplacement vérifié"),
+    ]
+
+
+def test_chemin_calcule_depuis_une_variable_douteuse_est_dynamique(tmp_path: Path) -> None:
+    path = _notebook(
+        tmp_path,
+        "dossier = Path('data')\nfichier = dossier / 'a.csv'\npd.read_csv(fichier)",
+        "if condition:\n    dossier = Path('autre')",
+    )
+
+    (reference,) = inspect_notebook(path).file_references
+    assert reference.availability == "chemin dynamique, non vérifié"
+
+
+def test_ecriture_par_une_variable_douteuse_ne_compte_pas_comme_production(
+    tmp_path: Path,
+) -> None:
+    path = _notebook(
+        tmp_path,
+        "f = 'a.csv'\nfor f in fichiers:\n    df.to_csv(f)",
+        "pd.read_csv('a.csv')",
+    )
+
+    ecriture, lecture = inspect_notebook(path).file_references
+    assert ecriture.availability == "chemin dynamique, non vérifié"
+    assert lecture.availability == "absent à l'emplacement vérifié"
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,28 @@ class NotebookSummary:
     file_references: tuple[NotebookFileReference, ...]
     unanalyzed_code_cells: int
     ignored_ipython_lines: int
+
+
+def _uncertain_path_names(trees: Iterable[ast.Module]) -> set[str]:
+    names: set[str] = set()
+    for tree in trees:
+        direct_targets: set[ast.expr] = set()
+        for statement in tree.body:
+            if isinstance(statement, ast.Assign):
+                direct_targets.update(statement.targets)
+            elif isinstance(statement, ast.AnnAssign):
+                direct_targets.add(statement.target)
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.arg):
+                names.add(node.arg)
+            elif (
+                isinstance(node, ast.Name)
+                and isinstance(node.ctx, (ast.Store, ast.Del))
+                and node not in direct_targets
+            ):
+                names.add(node.id)
+    return names
 
 
 def _static_path_value(node: ast.AST, aliases: dict[str, str]) -> str | None:
@@ -311,8 +334,7 @@ def inspect_notebook(
     file_references: set[NotebookFileReference] = set()
     unanalyzed_code_cells = 0
     ignored_ipython_lines = 0
-    path_aliases: dict[str, str] = {}
-    produced_files: dict[Path, int] = {}
+    parsed_cells: list[tuple[int, ast.Module]] = []
     for index, cell in enumerate(cells):
         if not isinstance(cell, dict):
             raise NotebookFormatError(f"La cellule {index} doit être un objet JSON.")
@@ -346,42 +368,41 @@ def inspect_notebook(
             syntax_tree, neutralized = parsed
             ignored_ipython_lines += neutralized
 
-            cell_number = index + 1
+            parsed_cells.append((index + 1, syntax_tree))
             for node in ast.walk(syntax_tree):
                 if isinstance(node, ast.Import):
                     imported_modules.update(alias.name for alias in node.names)
                 elif isinstance(node, ast.ImportFrom):
                     imported_modules.add("." * node.level + (node.module or ""))
 
-            for statement in syntax_tree.body:
-                for node in ast.walk(statement):
-                    if isinstance(node, ast.Call):
-                        reference = _file_reference(
-                            node,
-                            cell_number,
-                            path_aliases,
-                            context_directory,
-                            produced_files,
-                        )
-                        if reference is not None:
-                            file_references.add(reference)
+    uncertain_names = _uncertain_path_names(tree for _, tree in parsed_cells)
+    path_aliases: dict[str, str] = {}
+    produced_files: dict[Path, int] = {}
+    for cell_number, syntax_tree in parsed_cells:
+        for statement in syntax_tree.body:
+            for node in ast.walk(statement):
+                if isinstance(node, ast.Call):
+                    reference = _file_reference(
+                        node,
+                        cell_number,
+                        path_aliases,
+                        context_directory,
+                        produced_files,
+                    )
+                    if reference is not None:
+                        file_references.add(reference)
 
-                if isinstance(statement, ast.Assign):
-                    value = _static_path_value(statement.value, path_aliases)
-                    for target in statement.targets:
-                        if isinstance(target, ast.Name):
-                            if value is None:
-                                path_aliases.pop(target.id, None)
-                            else:
-                                path_aliases[target.id] = value
-                elif isinstance(statement, ast.AnnAssign) and isinstance(
-                    statement.target, ast.Name
-                ):
-                    value = _static_path_value(statement.value, path_aliases)
+            if not isinstance(statement, (ast.Assign, ast.AnnAssign)):
+                continue
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            value_node = statement.value
+            value = _static_path_value(value_node, path_aliases) if value_node is not None else None
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id not in uncertain_names:
                     if value is None:
-                        path_aliases.pop(statement.target.id, None)
+                        path_aliases.pop(target.id, None)
                     else:
-                        path_aliases[statement.target.id] = value
+                        path_aliases[target.id] = value
 
     standard_modules, project_modules, other_modules = _import_groups(
         imported_modules,

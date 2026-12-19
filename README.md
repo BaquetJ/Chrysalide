@@ -243,6 +243,9 @@ Cette étape est prévue mais n'existe pas encore dans le code :
 - Les chemins construits dynamiquement (variables réaffectées, fonctions,
   `glob`…) ne sont pas vérifiés : ils sont listés comme « chemin dynamique,
   non vérifié ».
+- Un chemin qui dépend d'un nom affecté autrement que par une affectation
+  directe au premier niveau d'une cellule, supprimé ou utilisé comme
+  paramètre est considéré comme dynamique, même avant cette modification.
 - Les lignes IPython (`%`, `!`, `?`) et les magiques de cellule `%%time`,
   `%%timeit`, `%%capture` sont ignorées, et leur contenu n'est pas analysé
   (par exemple `%time df = pd.read_csv(...)`) ; `inspect` les compte. Une
