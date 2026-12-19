@@ -130,6 +130,8 @@ Les propositions viennent, dans cet ordre :
    explicitement qu'il ne connaît pas de paquet, aucun nom n'est proposé : le
    nom du module peut désigner un tout autre paquet sur PyPI (`Crypto`).
 
+Pour une première configuration, suivez le [guide LLM sous Windows](docs/llm.md).
+
 Configuration du LLM : la méthode conseillée est de copier
 [`.env.example`](.env.example) en `.env` dans le dossier d'où la commande est
 lancée, puis de l'adapter (`Copy-Item .env.example .env`). `.env` est ignoré
@@ -187,6 +189,8 @@ Sur un jeu de 32 imports choisis à la main, `qwen3.5:9b` a obtenu 18/22 pour
 les noms différents, 6/6 pour les noms identiques et 4/4 pour les modules
 inexistants, contre 1/22, 6/6 et 0/4 pour la règle « le paquet porte le nom du
 module » ([résultats détaillés](evaluation/resultats_2026-12-18.md)).
+L'[annexe du guide](docs/llm.md#annexe--trois-modèles-sur-les-mêmes-32-imports)
+compare trois modèles sur ces mêmes imports.
 
 ## Disponible aujourd'hui : la commande `paths`
 
