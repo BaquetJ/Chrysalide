@@ -208,11 +208,14 @@ C:\dev\demo_ventes\analyse.chrysalide.ipynb écrit (1 remplacement). L'original 
 Les chemins relatifs supposent une exécution depuis C:\dev\demo_ventes.
 ```
 
-Un chemin relatif n'est proposé que si le chemin se trouve sous le dossier du
-projet ; sinon, il est seulement listé, sans question, pour être remplacé à la
-main. Le séparateur final et le type de guillemets sont conservés. Pour
-chaque proposition, `o` accepte le remplacement, `n` (ou entrée vide) le
-refuse.
+Un chemin sous le dossier du projet est relativisé même si sa cible n'existe
+pas. Sinon, `paths` propose la plus longue fin du chemin qui existe depuis la
+racine du projet, sans recherche récursive, et la signale comme « à vérifier ».
+Un chemin contenant `..` n'est pas déduit. Sans correspondance, le chemin est
+listé sans question, pour être remplacé à la main. Le séparateur final et le
+type de guillemets sont conservés ; pour un chemin déduit, un séparateur final
+exige un dossier existant. Pour chaque proposition, `o` accepte le
+remplacement, `n` (ou entrée vide) le refuse.
 
 Les remplacements acceptés sont écrits dans une copie,
 `<nom>.chrysalide.ipynb` à côté de l'original par défaut, ou dans le fichier

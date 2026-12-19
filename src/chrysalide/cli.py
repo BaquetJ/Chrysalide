@@ -14,7 +14,7 @@ from chrysalide.deps import Proposal, resolve_packages
 from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient, llm_environ
 from chrysalide.notebook import NotebookFormatError, NotebookSummary, inspect_notebook
 from chrysalide.packages import is_valid_package_name
-from chrysalide.paths import PathProposal, propose_paths, replace_paths
+from chrysalide.paths import PathProposal, propose_project_paths, replace_paths
 
 
 def _format_summary(summary: NotebookSummary) -> str:
@@ -257,6 +257,8 @@ def _confirm_path(cell_number: int, text: str, proposal: PathProposal) -> bool:
         print(f"- {line}")
     for line in replaced[line_start:line_end + shift].splitlines():
         print(f"+ {line}")
+    if proposal.deduced:
+        print("Déduit de la fin du chemin, trouvée dans le projet : à vérifier.")
     while True:
         choice = input("Accepter ? [o = oui, n = non] ").strip().lower()
         if choice == "o":
@@ -277,7 +279,7 @@ def _ask_replacements(cells: list, project_dir: Path) -> int:
             continue
         text = _cell_text(cell)
         kept = []
-        for proposal in propose_paths(text, project_dir):
+        for proposal in propose_project_paths(text, project_dir):
             if proposal.relative is None:
                 print(
                     f"\nCellule {index + 1} : {proposal.original} : "
@@ -305,7 +307,7 @@ def _run_paths(summary: NotebookSummary, output: Path) -> int:
         proposal.relative is not None
         for cell in notebook["cells"]
         if cell["cell_type"] == "code"
-        for proposal in propose_paths(_cell_text(cell), summary.project_dir)
+        for proposal in propose_project_paths(_cell_text(cell), summary.project_dir)
     )
     if needs_question and not _is_interactive():
         print("Entrée non interactive, aucun fichier écrit.", file=sys.stderr)

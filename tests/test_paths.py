@@ -1,10 +1,10 @@
 """Tests de la détection des chemins propres à une machine."""
 
-from pathlib import PurePath, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import pytest
 
-from chrysalide.paths import propose_paths, replace_paths
+from chrysalide.paths import propose_paths, propose_project_paths, replace_paths
 
 
 def test_positions_exactes_d_un_chemin_apres_une_magique_avec_accents() -> None:
@@ -117,3 +117,77 @@ def test_remplacements_appliques_de_la_fin_vers_le_debut_avec_accents() -> None:
     source = 'é = "C:/projet/données/a.csv"; ç = "C:/projet/b.csv"'
     proposals = propose_paths(source, PureWindowsPath("C:/projet"))
     assert replace_paths(source, proposals) == 'é = "données/a.csv"; ç = "b.csv"'
+
+
+@pytest.mark.parametrize("path", [
+    r"C:\Users\alice\projet\data\ventes.csv",
+    "/home/alice/projet/data/ventes.csv",
+])
+def test_la_fin_existante_la_plus_longue_est_deduite(path: str, tmp_path: Path) -> None:
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "ventes.csv").touch()
+    (tmp_path / "ventes.csv").touch()
+    source = f"fichier = {path!r}"
+
+    (initial,) = propose_paths(source, tmp_path)
+    (proposal,) = propose_project_paths(source, tmp_path)
+
+    assert initial.relative is None
+    assert not initial.deduced
+    assert proposal.relative == "data/ventes.csv"
+    assert proposal.deduced
+
+
+def test_la_fin_peut_etre_le_seul_nom_du_fichier(tmp_path: Path) -> None:
+    (tmp_path / "ventes.csv").touch()
+
+    (proposal,) = propose_project_paths('lire("/home/alice/projet/data/ventes.csv")', tmp_path)
+
+    assert proposal.relative == "ventes.csv"
+    assert proposal.deduced
+
+
+def test_un_separateur_final_impose_un_dossier_et_est_conserve(tmp_path: Path) -> None:
+    (tmp_path / "exports").mkdir()
+    (tmp_path / "ancien").mkdir()
+    (tmp_path / "ancien" / "exports").touch()
+    path = "C:\\ancien\\exports\\"
+
+    (proposal,) = propose_project_paths(f"dossier = {path!r}", tmp_path)
+
+    assert proposal.relative == "exports/"
+    assert proposal.deduced
+
+
+@pytest.mark.parametrize("path", [
+    "/home/alice/projet/absent.csv",
+    "/home/alice/projet/../ventes.csv",
+    "/home/alice/projet/ventes.csv/",
+])
+def test_aucune_fin_acceptable_n_est_deduite(path: str, tmp_path: Path) -> None:
+    (tmp_path / "ventes.csv").touch()
+    (tmp_path / "sous").mkdir()
+    (tmp_path / "sous" / "absent.csv").touch()
+
+    (proposal,) = propose_project_paths(f"fichier = {path!r}", tmp_path)
+
+    assert proposal.relative is None
+    assert not proposal.deduced
+
+
+def test_une_fin_inaccessible_ne_bloque_pas_la_suivante(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "ventes.csv").touch()
+    inaccessible = tmp_path / "data" / "ventes.csv"
+    exists = Path.exists
+
+    def accessible(path: Path) -> bool:
+        if path == inaccessible:
+            raise PermissionError("accès refusé")
+        return exists(path)
+
+    monkeypatch.setattr(Path, "exists", accessible)
+    (proposal,) = propose_project_paths('lire("/home/alice/projet/data/ventes.csv")', tmp_path)
+
+    assert proposal.relative == "ventes.csv"

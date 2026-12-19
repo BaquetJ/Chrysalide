@@ -11,13 +11,15 @@ from chrysalide import cli, paths
 PROJET = "/home/alex/projet"
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def projet_fictif(monkeypatch: pytest.MonkeyPatch) -> None:
     # tmp_path est sous /tmp en CI, que propose_paths ne détecte pas : on fixe un projet fictif.
-    def proposer(source: str, project_dir: PurePath) -> tuple[paths.PathProposal, ...]:
-        return paths.propose_paths(source, PurePosixPath(PROJET))
+    propose_paths = paths.propose_paths
 
-    monkeypatch.setattr(cli, "propose_paths", proposer)
+    def proposer(source: str, project_dir: PurePath) -> tuple[paths.PathProposal, ...]:
+        return propose_paths(source, PurePosixPath(PROJET))
+
+    monkeypatch.setattr(paths, "propose_paths", proposer)
 
 
 @pytest.fixture
@@ -66,6 +68,7 @@ def _cellules(path: Path) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))["cells"]
 
 
+@pytest.mark.usefixtures("projet_fictif")
 def test_un_remplacement_accepte_un_refuse_dans_une_cellule_en_liste(
     notebook: Callable[..., Path],
     saisies: Callable[..., list[str]],
@@ -83,6 +86,7 @@ def test_un_remplacement_accepte_un_refuse_dans_une_cellule_en_liste(
     assert cli.main(["paths", str(path)]) == 0
     assert prompts == ["Accepter ? [o = oui, n = non]"] * 2
     report = capsys.readouterr().out
+    assert "à vérifier" not in report
     assert (
         f'\nCellule 2\n- a = lire("{PROJET}/data/a.csv")\n+ a = lire("data/a.csv")\n' in report
     )
@@ -97,6 +101,7 @@ def test_un_remplacement_accepte_un_refuse_dans_une_cellule_en_liste(
     }
 
 
+@pytest.mark.usefixtures("projet_fictif")
 def test_source_en_texte_avec_accents(
     notebook: Callable[..., Path],
     saisies: Callable[..., list[str]],
@@ -130,6 +135,7 @@ def test_chemin_hors_du_projet_liste_sans_question(
     assert not path.with_name("exemple.chrysalide.ipynb").exists()
 
 
+@pytest.mark.usefixtures("projet_fictif")
 def test_tout_refuse_n_ecrit_aucun_fichier(
     notebook: Callable[..., Path],
     saisies: Callable[..., list[str]],
@@ -142,6 +148,7 @@ def test_tout_refuse_n_ecrit_aucun_fichier(
     assert not path.with_name("exemple.chrysalide.ipynb").exists()
 
 
+@pytest.mark.usefixtures("projet_fictif")
 def test_refuse_une_sortie_qui_designe_l_original(
     notebook: Callable[..., Path],
     saisies: Callable[..., list[str]],
@@ -160,6 +167,7 @@ def test_refuse_une_sortie_qui_designe_l_original(
     assert path.read_bytes() == original
 
 
+@pytest.mark.usefixtures("projet_fictif")
 def test_sortie_existante_non_ecrasee_si_refus(
     notebook: Callable[..., Path],
     saisies: Callable[..., list[str]],
@@ -171,3 +179,46 @@ def test_sortie_existante_non_ecrasee_si_refus(
     assert cli.main(["paths", str(path)]) == 0
     assert prompts[-1] == f"Écraser {output} ? [o/N]"
     assert output.read_text(encoding="utf-8") == "deja-present"
+
+
+def test_chemin_deduit_signale_avant_confirmation_et_ecrit_dans_la_copie(
+    notebook: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = notebook('lire("/home/alice/autre/data/ventes.csv")')
+    original = path.read_bytes()
+    data = path.parent / "data"
+    data.mkdir()
+    (data / "ventes.csv").touch()
+
+    def accepter(prompt: str) -> str:
+        assert prompt.strip() == "Accepter ? [o = oui, n = non]"
+        assert (
+            '+ lire("data/ventes.csv")\n'
+            "Déduit de la fin du chemin, trouvée dans le projet : à vérifier.\n"
+        ) in capsys.readouterr().out
+        return "o"
+
+    monkeypatch.setattr(cli, "_is_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", accepter)
+    assert cli.main(["paths", str(path)]) == 0
+    (cell,) = _cellules(path.with_name("exemple.chrysalide.ipynb"))
+    assert cell["source"] == 'lire("data/ventes.csv")'
+    assert path.read_bytes() == original
+
+
+def test_chemin_deduit_sans_entree_interactive_n_ecrit_aucun_fichier(
+    notebook: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = notebook('lire("/home/alice/autre/ventes.csv")')
+    original = path.read_bytes()
+    (path.parent / "ventes.csv").touch()
+    monkeypatch.setattr(cli, "_is_interactive", lambda: False)
+
+    assert cli.main(["paths", str(path)]) == 1
+    assert "Entrée non interactive, aucun fichier écrit." in capsys.readouterr().err
+    assert not path.with_name("exemple.chrysalide.ipynb").exists()
+    assert path.read_bytes() == original

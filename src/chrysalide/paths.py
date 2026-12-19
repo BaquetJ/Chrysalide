@@ -3,8 +3,8 @@
 import ast
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
-from pathlib import PurePath, PurePosixPath, PureWindowsPath
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from chrysalide.cells import parse_cell
 
@@ -17,6 +17,7 @@ class PathProposal:
     start: int
     end: int
     relative: str | None
+    deduced: bool = False
 
 
 def _string_literals(tree: ast.AST) -> Iterator[tuple[ast.Constant, str]]:
@@ -102,3 +103,40 @@ def propose_paths(source: str, project_dir: PurePath) -> tuple[PathProposal, ...
             )
         )
     return tuple(sorted(proposals, key=lambda proposal: proposal.start))
+
+
+def _deduce_path(original: str, project_dir: Path) -> str | None:
+    path = _machine_path(original)
+    assert path is not None
+    parts = path.parts[1:]
+    if ".." in parts:
+        return None
+    separators = ("/", "\\") if isinstance(path, PureWindowsPath) else ("/",)
+    needs_directory = original.endswith(separators)
+    for start in range(len(parts)):
+        suffix = parts[start:]
+        relative = "/".join(suffix)
+        local_path = Path(relative)
+        # Un composant étranger ne doit pas devenir une racine ou un séparateur local.
+        if local_path.parts != suffix:
+            continue
+        candidate = project_dir / local_path
+        try:
+            exists = candidate.is_dir() if needs_directory else candidate.exists()
+        except OSError:
+            continue
+        if exists:
+            return relative + ("/" if needs_directory else "")
+    return None
+
+
+def propose_project_paths(source: str, project_dir: Path) -> tuple[PathProposal, ...]:
+    """Complète les propositions avec les fins de chemins présentes dans le projet."""
+    proposals = []
+    for proposal in propose_paths(source, project_dir):
+        if proposal.relative is None:
+            relative = _deduce_path(proposal.original, project_dir)
+            if relative is not None:
+                proposal = replace(proposal, relative=relative, deduced=True)
+        proposals.append(proposal)
+    return tuple(proposals)
