@@ -441,6 +441,68 @@ def _notebook(tmp_path: Path, *sources: str, markdown: bool = False) -> Path:
     return path
 
 
+@pytest.mark.parametrize(("imports", "appel", "expression", "operation"), [
+    ("from astropy.io import fits", "fits.open('a.fits')", "'a.fits'", "lecture"),
+    ("import gzip", "gzip.open('a.gz', 'rb')", "'a.gz'", "lecture"),
+    ("import gzip", "gzip.open('b.gz', 'wb')", "'b.gz'", "écriture"),
+    ("import gzip as g", "g.open(filename='b.gz', mode='w')", "'b.gz'", "écriture"),
+    ("import uproot", "uproot.open('a.root')", "'a.root'", "lecture"),
+    ("import astropy.io.fits", "astropy.io.fits.open('d.fits')", "'d.fits'", "lecture"),
+    ("import tarfile", "tarfile.open('c.tgz', 'w:gz')", "'c.tgz'", "écriture"),
+    ("from astropy.io import fits", "fits.open('e.fits', mode='readonly')", "'e.fits'", "lecture"),
+])
+def test_open_importe_prend_le_chemin_en_argument(
+    tmp_path: Path, imports: str, appel: str, expression: str, operation: str
+) -> None:
+    path = _notebook(tmp_path, appel, imports)
+
+    (reference,) = inspect_notebook(path).file_references
+    assert (reference.expression, reference.operation) == (expression, operation)
+
+
+@pytest.mark.parametrize(("appel", "expression", "operation"), [
+    ("Path('a').open()", "Path('a')", "lecture"),
+    ("Path('b').open('w')", "Path('b')", "écriture"),
+    ("Path('c').open(mode='a')", "Path('c')", "écriture"),
+    ("p.open('wb')", "p", "écriture"),
+    ("CHEMIN.open('w')", "CHEMIN", "écriture"),
+    ("CHEMIN.open()", "CHEMIN", "lecture"),
+])
+def test_open_sur_un_objet_prend_le_chemin_sur_cet_objet(
+    tmp_path: Path, appel: str, expression: str, operation: str
+) -> None:
+    path = _notebook(tmp_path, "from pathlib import Path\nfrom config import CHEMIN", appel)
+
+    (reference,) = inspect_notebook(path).file_references
+    assert (reference.expression, reference.operation) == (expression, operation)
+
+
+@pytest.mark.parametrize(("appel", "operation"), [
+    ("open('config.json')", "lecture"),
+    ("open('config.json', encoding='utf-8')", "lecture"),
+    ("open('config.json', mode=mode_variable)", "accès"),
+    ("open('config.json', 'bw')", "écriture"),
+    ("open('config.json', 'r+')", "lecture"),
+    ("open('config.json', 'rwa')", "lecture"),
+])
+def test_open_classe_le_mode_de_la_fonction(
+    tmp_path: Path, appel: str, operation: str
+) -> None:
+    path = _notebook(tmp_path, appel)
+
+    (reference,) = inspect_notebook(path).file_references
+    assert (reference.expression, reference.operation) == ("'config.json'", operation)
+
+
+def test_open_sans_mode_signale_un_fichier_lu_absent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _notebook(tmp_path, "open('config.json')")
+
+    assert main(["inspect", str(path)]) == 0
+    assert "fournir ou corriger les fichiers lus absents : 'config.json'" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(("expression", "fichier"), [
     ("DOSSIER + 'ventes.csv'", "data/ventes.csv"),
     ("DOSSIER + 'ventes' + '.csv'", "data/ventes.csv"),

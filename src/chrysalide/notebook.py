@@ -247,18 +247,54 @@ def _called_function_name(call: ast.Call) -> str | None:
     return None
 
 
+def _imported_names(trees: Iterable[ast.Module]) -> set[str]:
+    """Recense les noms liés par les imports dans toutes les cellules analysées."""
+    return {
+        alias.asname or alias.name.split(".", maxsplit=1)[0]
+        for tree in trees
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+        if alias.name != "*"
+    }
+
+
+def _open_uses_object(call: ast.Call, imported_names: set[str]) -> bool:
+    """Distingue une méthode de fichier d'un appel importé qui reçoit un chemin."""
+    if not isinstance(call.func, ast.Attribute):
+        return False
+    owner = call.func.value
+    while isinstance(owner, ast.Attribute):
+        owner = owner.value
+    if not isinstance(owner, ast.Name) or owner.id not in imported_names:
+        return True
+    if any(keyword.arg in _PATH_ARGUMENT_NAMES for keyword in call.keywords):
+        return False
+    if not call.args:
+        return True
+    first = call.args[0]
+    return (
+        isinstance(first, ast.Constant)
+        and isinstance(first.value, str)
+        and 1 <= len(first.value) <= 3
+        and all(flag in "rwaxbt+" for flag in first.value)
+    )
+
+
 def _file_reference(
     call: ast.Call,
     cell_number: int,
     path_aliases: dict[str, str],
     notebook_directory: Path,
     produced_files: dict[Path, int],
+    imported_names: set[str],
 ) -> NotebookFileReference | None:
     """Caractérise un accès à partir du nom de l'appel, sans résoudre l'objet appelé.
 
     Le chemin peut être porté par l'objet ou passé en argument selon l'appel reconnu.
     """
     function_name = _called_function_name(call)
+    open_uses_object = False
     if function_name in _READ_FUNCTIONS:
         operation = "lecture"
     elif function_name in _WRITE_FUNCTIONS:
@@ -266,13 +302,17 @@ def _file_reference(
     elif function_name in _CHECK_FUNCTIONS:
         operation = "vérification"
     elif function_name == "open":
+        open_uses_object = _open_uses_object(call, imported_names)
+        mode_index = 0 if open_uses_object else 1
         mode = next(
             (keyword.value for keyword in call.keywords if keyword.arg == "mode"),
-            call.args[1] if len(call.args) > 1 else None,
+            call.args[mode_index] if len(call.args) > mode_index else None,
         )
-        if isinstance(mode, ast.Constant) and isinstance(mode.value, str):
+        if mode is None:
+            operation = "lecture"
+        elif isinstance(mode, ast.Constant) and isinstance(mode.value, str):
             operation = (
-                "écriture" if any(flag in mode.value for flag in ("w", "a", "x")) else "lecture"
+                "écriture" if mode.value.lstrip("bt+")[:1] in {"w", "a", "x"} else "lecture"
             )
         else:
             operation = "accès"
@@ -284,17 +324,12 @@ def _file_reference(
     else:
         return None
 
-    if isinstance(call.func, ast.Attribute) and function_name in {
-        "read_text",
-        "read_bytes",
-        "write_text",
-        "write_bytes",
-        "is_file",
-        "is_dir",
-        "open",
-    }:
+    if isinstance(call.func, ast.Attribute) and (
+        open_uses_object
+        or function_name in {"read_text", "read_bytes", "write_text", "write_bytes", "is_file", "is_dir"}
+    ):
         path_node = call.func.value
-    elif call.args:
+    elif call.args and function_name != "open":
         path_node = call.args[0]
     else:
         path_node = next(
@@ -303,7 +338,7 @@ def _file_reference(
                 for keyword in call.keywords
                 if keyword.arg in _PATH_ARGUMENT_NAMES
             ),
-            None,
+            call.args[0] if call.args else None,
         )
 
     if path_node is None:
@@ -410,6 +445,7 @@ def inspect_notebook(
                     imported_modules.add("." * node.level + (node.module or ""))
 
     uncertain_names = _uncertain_path_names(tree for _, tree in parsed_cells)
+    imported_names = _imported_names(tree for _, tree in parsed_cells)
     path_aliases: dict[str, str] = {}
     produced_files: dict[Path, int] = {}
     # Une réaffectation incertaine, même plus loin, doit écarter l'alias dès le départ.
@@ -423,6 +459,7 @@ def inspect_notebook(
                         path_aliases,
                         context_directory,
                         produced_files,
+                        imported_names,
                     )
                     if reference is not None:
                         file_references.add(reference)

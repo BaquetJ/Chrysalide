@@ -269,6 +269,8 @@ Sans copie écrite, aucun bilan n'est affiché.
 - La détection des accès fichiers repose sur une liste connue d'appels
   (`read_csv`, `to_csv`, `open`, `Path.read_text`, `joblib`/`pickle`/
   `torch.load`…) : un accès par une autre fonction passe inaperçu.
+  La fonction `open` d'un module importé est reconnue, mais pas les autres
+  fonctions spécialisées comme `h5py.File` ou `scipy.io.loadmat`.
 - Le nom d'un module importé ne donne pas toujours le nom du paquet à
   installer : hors table, la proposition de `deps` vient d'un LLM ou d'une
   simple hypothèse, et doit être validée. Les versions ne sont pas déduites et
