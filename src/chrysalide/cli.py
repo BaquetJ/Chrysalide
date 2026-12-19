@@ -26,6 +26,7 @@ from chrysalide.notebook import (
 )
 from chrysalide.packages import is_valid_package_name
 from chrysalide.paths import PathProposal, propose_project_paths, replace_paths
+from chrysalide.ui import run_ui
 
 
 def _missing_inputs(summary: NotebookSummary) -> list[NotebookFileReference]:
@@ -428,6 +429,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     paths_parser = subparsers.add_parser(
         "paths", help="Proposer des chemins relatifs au dossier du projet."
     )
+    ui_parser = subparsers.add_parser("ui", help="Ouvrir le bilan dans un navigateur local.")
+    ui_parser.add_argument("notebook", nargs="?", help="Chemin vers le fichier .ipynb.")
+    ui_parser.add_argument("--project-dir", help="Dossier de référence, facultatif.")
     _add_notebook_arguments(inspect_parser)
     _add_notebook_arguments(deps_parser)
     _add_notebook_arguments(paths_parser)
@@ -440,6 +444,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Copie du notebook à écrire (défaut : <nom>.chrysalide.ipynb, à côté de l'original).",
     )
     arguments = parser.parse_args(argv)
+
+    if arguments.command == "ui":
+        return run_ui(arguments.notebook, arguments.project_dir)
 
     try:
         summary = inspect_notebook(arguments.notebook, project_dir=arguments.project_dir)

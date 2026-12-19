@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chrysalide</title>
+  <script src="/ui.js" defer></script>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0 auto;
+      max-width: 1200px;
+      padding: 1.5rem;
+      background: #f4f6f3;
+      color: #18211c;
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+    header, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+    header { justify-content: space-between; margin-bottom: 1rem; }
+    h1, h2, h3, header p, .actions p { margin: 0; }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+      align-items: start;
+      gap: 1rem;
+    }
+    form, article, aside {
+      padding: 1.25rem;
+      border: 1px solid #d5dcd6;
+      border-radius: 0.5rem;
+      background: #fff;
+    }
+    article { margin-top: 1rem; }
+    label { display: block; font-weight: 600; }
+    input, button {
+      height: 44px;
+      border: 1px solid #d5dcd6;
+      border-radius: 0.25rem;
+      padding: 0 0.75rem;
+      font: inherit;
+    }
+    input { width: 100%; margin: 0.25rem 0 1rem; color: inherit; border-color: #8b998f; }
+    button { color: #fff; background: #1d6346; cursor: pointer; }
+    button:disabled { opacity: 0.65; cursor: wait; }
+    :focus-visible { outline: 3px solid #1d6346; outline-offset: 3px; }
+    aside { position: sticky; top: 1rem; color: #f4f6f3; background: #18211c; }
+    aside p { margin-bottom: 0; }
+    section { margin-top: 1.25rem; }
+    ul { padding: 0; margin: 0.5rem 0 0; list-style: none; }
+    li {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem 1rem;
+      padding: 0.5rem;
+      border-top: 1px solid #d5dcd6;
+      overflow-wrap: anywhere;
+    }
+    li span { margin-inline-start: auto; text-align: right; }
+    li:hover, li:focus { background: #f4f6f3; }
+    .missing, #error { color: #9a3412; }
+    .unchecked { color: #7a5200; }
+    @media (max-width: 720px) {
+      main { grid-template-columns: minmax(0, 1fr); }
+      body { padding: 1rem; }
+      aside { position: static; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Chrysalide</h1>
+    <p>Ouvert sur votre ordinateur seulement : 127.0.0.1</p>
+  </header>
+  <main>
+    <div>
+      <form id="inspection" autocomplete="off">
+        <div data-help="notebook">
+          <label for="notebook">Notebook</label>
+          <input id="notebook" type="text" spellcheck="false">
+        </div>
+        <div data-help="project">
+          <label for="project-dir">Dossier du projet (facultatif)</label>
+          <input id="project-dir" type="text" spellcheck="false">
+        </div>
+        <div class="actions">
+          <button type="submit" data-help="analyze">Analyser</button>
+          <p id="error" role="alert"></p>
+        </div>
+      </form>
+      <article id="report" hidden>
+        <h2>Ce qui manque pour reprendre ce notebook</h2>
+        <p id="summary" aria-live="polite"></p>
+        <p id="limits" hidden></p>
+        <section id="reads" hidden><h3>Fichiers lus</h3><ul></ul></section>
+        <section id="writes" hidden><h3>Fichiers écrits</h3><ul></ul></section>
+        <section id="checks" hidden><h3>Accès à confirmer</h3><ul></ul></section>
+        <section id="imports" hidden><h3>Imports à vérifier</h3><ul></ul></section>
+      </article>
+    </div>
+    <aside>
+      <h2>Aide</h2>
+      <p id="help" aria-live="polite"></p>
+    </aside>
+  </main>
+</body>
+</html>

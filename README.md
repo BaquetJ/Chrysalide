@@ -47,15 +47,16 @@ python -m pip install -e .
 python -m chrysalide inspect examples\rapport_ventes.ipynb
 ```
 
-## Les trois commandes
+## Les commandes
 
 | Commande | Ce qu'elle fait | Ce qu'elle écrit |
 | --- | --- | --- |
 | `inspect` | Liste les imports, les fichiers lus et écrits, et ce qu'il faut vérifier | Rien |
 | `deps` | Propose le paquet à installer pour les imports externes au projet | Un `requirements.txt` |
 | `paths` | Remplace les chemins propres à une machine par des chemins relatifs, puis vérifie le résultat | Une copie du notebook |
+| `ui` | Affiche le bilan d'inspection dans un navigateur local | Rien |
 
-`deps` et `paths` demandent un accord pour chaque proposition. Options, exemples et cas particuliers : [détail des commandes](docs/commandes.md).
+`deps` et `paths` demandent un accord pour chaque proposition. `python -m chrysalide ui` ouvre le bilan dans le navigateur, sans rien envoyer sur Internet. Options, exemples et cas particuliers : [détail des commandes](docs/commandes.md).
 
 ## Ce que j'ai mesuré
 

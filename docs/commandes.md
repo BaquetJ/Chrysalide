@@ -57,6 +57,25 @@ Sans `--project-dir`, le dossier du notebook sert de référence. Le dossier
 choisi doit exister ; Chrysalide ne le crée pas et ne change pas le dossier du
 terminal.
 
+## ui
+
+`python -m chrysalide ui` affiche l'adresse dans le terminal et ouvre une page
+locale en lecture seule. Saisissez le chemin du notebook, puis cliquez sur
+« Analyser » ou appuyez sur Entrée. Ctrl+C dans le terminal arrête le serveur.
+
+```powershell
+python -m chrysalide ui mon-projet\notebooks\analyse.ipynb --project-dir mon-projet
+```
+
+Si un notebook est fourni, la page l'analyse dès l'ouverture. Sans dossier de
+projet, elle utilise celui du notebook. Le notebook n'est ni exécuté ni modifié.
+
+HTTP suffit ici : le serveur écoute uniquement sur `127.0.0.1` et les échanges
+ne quittent pas l'ordinateur. L'adresse contient un jeton aléatoire et les
+chemins préremplis après le `#`, une partie que le navigateur n'envoie pas
+au serveur. La page transmet le jeton dans un en-tête pour autoriser l'analyse.
+Ne partagez pas l'adresse complète.
+
 ## deps
 
 `deps` reprend l'analyse d'`inspect` et propose un paquet PyPI pour chaque
