@@ -62,7 +62,7 @@ Sur la machine de test, 32 imports ont pris 32 s avec `qwen3.5:4b` et `127.0.0.1
 
 ## Vérifier que ça marche
 
-1. Depuis le dossier de Chrysalide, [une fois le projet installé](../README.md#installation), lancez :
+1. Depuis le dossier de Chrysalide, [une fois le projet installé](../README.md#essayer-en-2-minutes), lancez :
 
    ```powershell
    python -m chrysalide deps examples\imports_pieges.ipynb --output test_requirements.txt

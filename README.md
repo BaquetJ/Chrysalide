@@ -2,206 +2,13 @@
 
 [![CI](https://github.com/BaquetJ/Chrysalide/actions/workflows/ci.yml/badge.svg)](https://github.com/BaquetJ/Chrysalide/actions/workflows/ci.yml)
 
-Chrysalide aide à reprendre un notebook écrit par quelqu'un d'autre, en listant
-ce qui manque pour l'exécuter, sans le lancer ni le modifier.
+Chrysalide aide à reprendre un notebook Jupyter écrit par quelqu'un d'autre : il liste ce qui manque pour l'exécuter et propose des corrections minimales, sans jamais lancer le notebook ni modifier l'original.
 
-## Pourquoi ce projet
+Il s'adresse aux équipes qui n'ont pas de plateforme d'industrialisation.
 
-Un notebook qui tourne chez son auteur échoue souvent chez la personne qui le
-reprend. Sur 863 878 notebooks publics ré-exécutés, environ un quart seulement
-a tourné sans erreur ; près de 30 % des exécutions échouaient sur un import
-introuvable et environ 13 % sur un fichier absent
-([Pimentel et al., MSR 2019](https://leomurta.github.io/papers/pimentel2019a.pdf)).
-Chrysalide s'adresse aux équipes qui n'ont pas de plateforme
-d'industrialisation : il dit d'abord ce qui manque, puis propose des
-corrections minimales (dépendances, chemins), chacune validée par
-l'utilisateur.
+## Exemple
 
-## Disponible aujourd'hui : la commande `inspect`
-
-`inspect` lit un notebook Jupyter (format 4) et produit un bilan statique :
-types de cellules, imports classés (bibliothèque standard, modules du projet,
-imports à vérifier), fichiers lus et écrits détectés dans le code, chemins
-dynamiques à confirmer, et une checklist de reprise. Le code du notebook n'est
-jamais exécuté et le fichier n'est jamais modifié.
-
-Les adresses distantes, comme `https://` et `s3://`, ne sont pas vérifiées :
-la checklist invite à confirmer leur accès plutôt qu'à fournir un fichier.
-Si un fichier lu est absent mais qu'une cellule précédente l'écrit,
-`inspect` indique la première cellule qui le produit au lieu de le réclamer.
-
-Exemple sur le notebook fourni dans [`examples/`](examples/rapport_ventes.ipynb) :
-
-```powershell
-python -m chrysalide inspect examples\rapport_ventes.ipynb
-```
-
-```text
-Notebook : examples\rapport_ventes.ipynb
-Dossier de référence : C:\dev\chrysalide\examples
-Cellules : 4
-  Code : 3 | Markdown : 1 | Brut : 0
-Cellules de code avec des sorties enregistrées : 0
-Modules importés : pandas, pathlib
-Bilan des prérequis (déduit du code, à confirmer) :
-  Bibliothèque standard : pathlib
-  Modules du projet repérés : aucun détecté
-  Autres imports à vérifier : pandas
-Fichiers lus (entrées probables) :
-  - 'data/ventes.csv' (cellule 2, absent à l'emplacement vérifié)
-Fichiers écrits (sorties probables) :
-  - 'resultats/synthese.csv' (cellule 4, absent à l'emplacement vérifié)
-Chemins ou accès à confirmer :
-  - dernier (cellule 3, chemin dynamique, non vérifié)
-À vérifier avant de reprendre le notebook :
-  - fournir ou corriger les fichiers lus absents : 'data/ventes.csv'
-  - confirmer les chemins calculés par le code : dernier
-  - vérifier que les imports suivants sont disponibles dans l'environnement : pandas
-Le classement est déduit des appels repérés : vérifie-le selon l'usage réel du code.
-La présence des chemins relatifs est vérifiée depuis ce dossier de référence ; le dossier d'exécution peut être différent.
-Les imports sont déduits du code ; aucun paquet n'est installé ni généré automatiquement.
-Le notebook a été lu sans exécuter ni modifier ses cellules.
-```
-
-Si le notebook est séparé de ses fichiers, indiquer le dossier depuis lequel
-son code est habituellement exécuté :
-
-```powershell
-python -m chrysalide inspect mon-projet\notebooks\analyse.ipynb --project-dir mon-projet
-```
-
-Sans `--project-dir`, le dossier du notebook sert de référence. Le dossier
-choisi doit exister ; Chrysalide ne le crée pas et ne change pas le dossier du
-terminal.
-
-## Disponible aujourd'hui : la commande `deps`
-
-`deps` reprend l'analyse d'`inspect` et propose un paquet PyPI pour chaque
-import à vérifier, puis écrit un `requirements.txt` avec les seules lignes
-validées. Rien n'est installé.
-
-Exemple réel avec Ollama en local et le modèle `qwen3.5:9b` (la formulation du LLM peut varier) :
-
-```powershell
-python -m chrysalide deps examples\imports_pieges.ipynb --output test_requirements.txt
-```
-
-```text
-LLM : qwen3.5:9b sur localhost
-
-Module importé : cv2
-Paquet à installer : opencv-python
-Proposé par : LLM, à vérifier
-Raison : Le module cv2 correspond aux bindings Python de la bibliothèque OpenCV, distribuée sous le nom opencv-python sur PyPI.
-Accepter ? [o = oui, n = non, m = modifier] o
-
-Module importé : serial
-Paquet à installer : pyserial
-Proposé par : LLM, à vérifier
-Raison : Le module serial est fourni par la bibliothèque pyserial, dont le nom du paquet sur PyPI est pyserial.
-Accepter ? [o = oui, n = non, m = modifier] o
-
-Module importé : sklearn
-Paquet à installer : scikit-learn
-Proposé par : table de correspondances
-Raison : Correspondance connue.
-Accepter ? [o = oui, n = non, m = modifier] o
-test_requirements.txt écrit (3 paquets). Rien n'a été installé : pip install -r test_requirements.txt
-```
-
-Les propositions viennent, dans cet ordre :
-
-1. **Table de correspondances** : les cas connus où le nom du module diffère
-   de celui du paquet (`bs4` → `beautifulsoup4`, `dateutil` →
-   `python-dateutil`, `dotenv` → `python-dotenv`, `PIL` → `pillow`,
-   `skimage` → `scikit-image`, `sklearn` → `scikit-learn`, `yaml` →
-   `pyyaml`). Les sous-modules sont ramenés à leur module racine
-   (`sklearn.ensemble` → `sklearn`).
-2. **LLM optionnel** : pour les modules absents de la table seulement, un
-   appel à une API compatible OpenAI (`/chat/completions`), qu'il s'agisse
-   d'un modèle local comme Ollama ou d'un service distant. Le LLM ne reçoit
-   que les noms des modules, jamais le code du notebook. Sa réponse doit être
-   du JSON ; une proposition est rejetée et signalée si le module n'a pas été
-   demandé ou si le nom de paquet n'est pas conforme au format PyPI. Une seule
-   relance au plus.
-3. **Nom identique, par hypothèse** : sans LLM configuré, ou si le LLM échoue
-   ou ne donne pas de réponse valide, le paquet proposé porte le nom du module,
-   avec un avertissement qui en donne la raison. Si le LLM répond
-   explicitement qu'il ne connaît pas de paquet, aucun nom n'est proposé : le
-   nom du module peut désigner un tout autre paquet sur PyPI (`Crypto`).
-
-Pour une première configuration, suivez le [guide LLM sous Windows](docs/llm.md).
-
-Configuration du LLM : la méthode conseillée est de copier
-[`.env.example`](.env.example) en `.env` dans le dossier d'où la commande est
-lancée, puis de l'adapter (`Copy-Item .env.example .env`). `.env` est ignoré
-par git ; seul celui du dossier courant est lu, jamais celui du dossier du
-notebook, et seules ses clés `CHRYSALIDE_LLM_*` sont prises en compte. Les
-mêmes variables peuvent aussi être définies dans le terminal, où elles sont
-prioritaires sur le fichier (voir [`llm.py`](src/chrysalide/llm.py)). Si
-`CHRYSALIDE_LLM_URL` ou `CHRYSALIDE_LLM_MODEL` manque, la commande fonctionne
-sans LLM, avec la table et l'hypothèse du nom identique :
-
-| Variable | Rôle |
-| --- | --- |
-| `CHRYSALIDE_LLM_URL` | URL de base de l'API, terminée par `/v1` (ex. `http://127.0.0.1:11434/v1` pour Ollama) ; `http` ou `https` uniquement. |
-| `CHRYSALIDE_LLM_MODEL` | Nom du modèle. |
-| `CHRYSALIDE_LLM_API_KEY` | Facultative. Jamais affichée ; refusée en `http` vers un hôte distant. |
-| `CHRYSALIDE_LLM_TIMEOUT` | Facultatif. Délai d'attente en secondes (30 par défaut). |
-| `CHRYSALIDE_LLM_TEMPERATURE` | Facultative. Nombre de 0 à 2 (0 si absente ou vide) ; `aucune` omet le champ `temperature` de la requête. |
-| `CHRYSALIDE_LLM_REASONING_EFFORT` | Facultatif. Envoyé tel quel au serveur (ex. `none` pour un modèle qui raisonne et renvoie une réponse vide). |
-
-Le module est le nom écrit après `import`, le paquet est le nom à donner à
-`pip install`, et les deux peuvent différer (`cv2` → `opencv-python`).
-
-Chaque proposition commence par une ligne vide, suivie de quatre lignes :
-
-```text
-Module importé : <module>
-Paquet à installer : <paquet>
-Proposé par : <origine>
-Raison : <justification>
-```
-
-L'origine est « table de correspondances », « LLM, à vérifier » ou
-« hypothèse (même nom que le module), à vérifier ». Chrysalide demande ensuite
-`Accepter ? [o = oui, n = non, m = modifier]` :
-
-- `o` accepte le paquet proposé ;
-- `n` (ou entrée vide) le refuse ;
-- `m` permet de saisir un autre nom, redemandé tant qu'il n'est pas conforme
-  au format PyPI ; une entrée vide vaut refus.
-
-Quand le LLM n'a pas proposé de paquet, Chrysalide affiche « Le LLM n'a pas
-trouvé de paquet : le module est peut-être un fichier local. » et demande
-`Nom du paquet (Entrée pour ignorer) :`, avec la même validation que `m`.
-
-Le fichier n'est écrit qu'à la fin, un paquet par ligne, sans doublon et sans
-version épinglée : la version ne se déduit pas du code. `--output` choisit le
-fichier (`requirements.txt` par défaut). `deps` refuse un `--output` qui
-désigne le notebook d'origine. Pour tout autre fichier existant, Chrysalide demande
-`Écraser … ? [o/N]` et ne l'écrase qu'en réponse à `o`. Si aucun paquet n'est
-accepté, si l'entrée n'est pas interactive, en fin de saisie ou sur Ctrl+C,
-aucun fichier n'est écrit. L'option `--project-dir` fonctionne comme pour
-`inspect`.
-
-Sur un jeu de 32 imports choisis à la main, `qwen3.5:9b` a obtenu 18/22 pour
-les noms différents, 6/6 pour les noms identiques et 4/4 pour les modules
-inexistants, contre 1/22, 6/6 et 0/4 pour la règle « le paquet porte le nom du
-module » ([résultats détaillés](evaluation/resultats_2026-12-18.md)).
-L'[annexe du guide](docs/llm.md#annexe--trois-modèles-sur-les-mêmes-32-imports)
-compare trois modèles sur ces mêmes imports.
-
-## Disponible aujourd'hui : la commande `paths`
-
-`paths` repère dans les cellules de code les chaînes qui contiennent un chemin
-propre à une machine et propose, sous forme de diff, de les remplacer par un
-chemin relatif au dossier du projet. Sont détectés les chemins Windows absolus
-avec une lettre de lecteur (`C:\...`, `C:/...`) et les chemins commençant par
-`/home/`, `/Users/` ou `/content/drive/`. Les URL, les partages réseau et les
-autres chemins commençant par `/` sont ignorés.
-
-Exemple réel :
+Alice m'envoie son notebook. Ses chemins n'existent que sur sa machine :
 
 ```powershell
 python -m chrysalide paths C:\dev\demo_reprise\analyse.ipynb
@@ -223,88 +30,72 @@ Vérification de la copie (analyse statique, sans l'exécuter) :
   - 'D:/partage/clients.csv' (cellule 1)
 ```
 
-Un chemin sous le dossier du projet est relativisé même si sa cible n'existe
-pas. Sinon, `paths` propose la plus longue fin du chemin qui existe depuis la
-racine du projet, sans recherche récursive, et la signale comme « à vérifier ».
-Un chemin contenant `..` n'est pas déduit. Sans correspondance, le chemin est
-listé sans question, pour être remplacé à la main. Le séparateur final et le
-type de guillemets sont conservés ; pour un chemin déduit, un séparateur final
-exige un dossier existant. Pour chaque proposition, `o` accepte le
-remplacement, `n` (ou entrée vide) le refuse.
+## Le problème
 
-Les remplacements acceptés sont écrits dans une copie,
-`<nom>.chrysalide.ipynb` à côté de l'original par défaut, ou dans le fichier
-choisi avec `--output`. L'original n'est jamais modifié : un `--output` qui le
-désigne est refusé. Seules les cellules modifiées changent ; les sorties et les
-métadonnées sont conservées. Comme pour `deps`, un fichier existant n'est
-écrasé qu'en réponse à `o`, et rien n'est écrit si aucun remplacement n'est
-accepté, si l'entrée n'est pas interactive, en fin de saisie ou sur Ctrl+C.
-`--project-dir` fixe le dossier du projet, comme pour `inspect`.
+Un notebook qui tourne chez son auteur échoue souvent chez la personne qui le reprend. Sur 863 878 notebooks publics ré-exécutés, environ un quart seulement a tourné sans erreur ; près de 30 % des exécutions échouaient sur un import introuvable et environ 13 % sur un fichier absent ([Pimentel et al., MSR 2019](https://leomurta.github.io/papers/pimentel2019a.pdf)).
 
-Après l'écriture, `paths` inspecte la copie sans l'exécuter, depuis le même
-dossier de référence, même si `--output` place la copie ailleurs. Un seul
-bilan compare le nombre de fichiers lus absents avant et après. Il liste les
-lectures encore absentes avec leur expression et leur numéro de cellule,
-puis indique le nombre de chemins dynamiques non vérifiés s'il est non nul.
-Sans copie écrite, aucun bilan n'est affiché.
+## Essayer en 2 minutes
 
-## Limites actuelles
-
-- Les concaténations avec `+` et les f-strings sans conversion ni format
-  sont vérifiées si toutes leurs parties sont résolues statiquement.
-  Si une partie est inconnue (appel non reconnu, variable douteuse, entier…),
-  ou si la f-string utilise une conversion ou un format, le chemin est
-  listé comme « chemin dynamique, non vérifié ».
-- Un chemin qui dépend d'un nom affecté autrement que par une affectation
-  directe au premier niveau d'une cellule, supprimé ou utilisé comme
-  paramètre est considéré comme dynamique, même avant cette modification.
-- Les lignes IPython (`%`, `!`, `?`) et les magiques de cellule `%%time`,
-  `%%timeit`, `%%capture` sont ignorées, et leur contenu n'est pas analysé
-  (par exemple `%time df = pd.read_csv(...)`) ; `inspect` les compte. Une
-  cellule commençant par une autre magique de cellule (`%%bash`, `%%sql`,
-  `%%writefile`…) n'est pas analysée ; elle est seulement comptée et
-  signalée.
-- L'ordre d'exécution réel des cellules n'est pas vérifié : l'analyse suit
-  l'ordre du fichier.
-- La détection des accès fichiers repose sur une liste connue d'appels
-  (`read_csv`, `to_csv`, `open`, `Path.read_text`, `joblib`/`pickle`/
-  `torch.load`…) : un accès par une autre fonction passe inaperçu.
-  La fonction `open` d'un module importé est reconnue, mais pas les autres
-  fonctions spécialisées comme `h5py.File` ou `scipy.io.loadmat`.
-- Le nom d'un module importé ne donne pas toujours le nom du paquet à
-  installer : hors table, la proposition de `deps` vient d'un LLM ou d'une
-  simple hypothèse, et doit être validée. Les versions ne sont pas déduites et
-  rien n'est installé.
-- `paths` ignore les f-strings et les cellules non analysées. Les chemins
-  relatifs proposés supposent une exécution depuis le dossier du projet.
-- La présence des fichiers est vérifiée depuis le dossier de référence
-  affiché ; le dossier d'exécution réel peut être différent.
-- Seuls les notebooks Jupyter au format 4 sont pris en charge.
-
-## Installation
-
-Python 3.10 ou supérieur est requis.
+Python 3.10 ou plus récent est requis.
 
 ```powershell
+git clone https://github.com/BaquetJ/Chrysalide.git
+cd Chrysalide
 python -m venv .venv
 .venv\Scripts\Activate.ps1
+python -m pip install -e .
+python -m chrysalide inspect examples\rapport_ventes.ipynb
+```
+
+## Les trois commandes
+
+| Commande | Ce qu'elle fait | Ce qu'elle écrit |
+| --- | --- | --- |
+| `inspect` | Liste les imports, les fichiers lus et écrits, et ce qu'il faut vérifier | Rien |
+| `deps` | Propose le paquet à installer pour les imports externes au projet | Un `requirements.txt` |
+| `paths` | Remplace les chemins propres à une machine par des chemins relatifs, puis vérifie le résultat | Une copie du notebook |
+
+`deps` et `paths` demandent un accord pour chaque proposition. Options, exemples et cas particuliers : [détail des commandes](docs/commandes.md).
+
+## Ce que j'ai mesuré
+
+**Sur 8 notebooks publics.** Je les ai choisis par une règle fixée d'avance, et les réponses attendues ont été figées avant de lancer l'outil. Chrysalide a trouvé 37 imports à installer sur 37, 11 fichiers lus sur 21 et 9 fichiers écrits sur 12. La première cause d'erreur était un bug que mes tests ne voyaient pas, corrigé depuis. [Méthode et résultats](evaluation/notebooks_publics.md).
+
+**Sur 32 noms de modules, avec trois modèles.** Le nom d'un import n'est pas toujours celui du paquet : `cv2` s'installe avec `opencv-python`.
+
+| Sur 32 modules | Juste | Faux paquet proposé |
+| --- | --- | --- |
+| API : `claude-haiku-5-5` (3 passages) | 30 à 31 | 0 |
+| Local : `qwen3.5:4b` | 29 | 3 |
+| Local : `qwen3.5:9b` | 28 | 1 |
+| Sans LLM : même nom que le module | 7 | 25 |
+
+[Détail et limites](docs/llm.md#annexe--trois-modèles-sur-les-mêmes-32-imports). Ces petits échantillons ne donnent pas un taux général et ne permettent pas de classer les modèles.
+
+## Mes choix de conception
+
+- **Analyser sans exécuter.** Lancer un notebook inconnu peut effacer ou envoyer des données. Chrysalide lit la structure du code.
+- **Ne rien affirmer sans preuve.** Si une partie d'un chemin est inconnue, il est signalé « non vérifié », pas « absent ».
+- **Laisser décider la personne.** Chaque proposition est acceptée ou refusée, et l'original n'est jamais modifié.
+- **Garder le LLM facultatif et contrôlé.** Il ne reçoit que des noms de modules, jamais le code. Le format de ses réponses est contrôlé et, s'il dit ne pas savoir, aucun paquet n'est proposé. Il peut se tromper : c'est la personne qui valide. Il peut être local ou distant : [guide LLM](docs/llm.md).
+- **Aucune dépendance à l'exécution.** Seule la bibliothèque standard de Python est utilisée.
+
+## Limites
+
+- Seuls les accès aux fichiers par des fonctions connues sont repérés ; les fonctions spécialisées, comme `h5py.File`, ne le sont pas.
+- L'ordre réel d'exécution des cellules n'est pas vérifié.
+- Les versions des paquets ne sont pas déduites, et rien n'est installé.
+
+[Liste complète des limites](docs/commandes.md#limites-actuelles).
+
+## Développement
+
+```powershell
 python -m pip install -e ".[dev]"
-```
-
-## Lancer les tests
-
-```powershell
+python -m ruff check .
 python -m pytest
-```
-
-## Lancer la commande
-
-```powershell
-python -m chrysalide inspect chemin\vers\notebook.ipynb
-python -m chrysalide deps chemin\vers\notebook.ipynb --output requirements.txt
-python -m chrysalide paths chemin\vers\notebook.ipynb
 ```
 
 ## Licence
 
-[MIT](LICENSE).
+[MIT](LICENSE)
