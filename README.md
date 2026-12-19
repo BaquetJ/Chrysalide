@@ -142,10 +142,11 @@ sans LLM, avec la table et l'hypothèse du nom identique :
 
 | Variable | Rôle |
 | --- | --- |
-| `CHRYSALIDE_LLM_URL` | URL de base de l'API, terminée par `/v1` (ex. `http://localhost:11434/v1` pour Ollama) ; `http` ou `https` uniquement. |
+| `CHRYSALIDE_LLM_URL` | URL de base de l'API, terminée par `/v1` (ex. `http://127.0.0.1:11434/v1` pour Ollama) ; `http` ou `https` uniquement. |
 | `CHRYSALIDE_LLM_MODEL` | Nom du modèle. |
 | `CHRYSALIDE_LLM_API_KEY` | Facultative. Jamais affichée ; refusée en `http` vers un hôte distant. |
 | `CHRYSALIDE_LLM_TIMEOUT` | Facultatif. Délai d'attente en secondes (30 par défaut). |
+| `CHRYSALIDE_LLM_TEMPERATURE` | Facultative. Nombre de 0 à 2 (0 si absente ou vide) ; `aucune` omet le champ `temperature` de la requête. |
 | `CHRYSALIDE_LLM_REASONING_EFFORT` | Facultatif. Envoyé tel quel au serveur (ex. `none` pour un modèle qui raisonne et renvoie une réponse vide). |
 
 Le module est le nom écrit après `import`, le paquet est le nom à donner à

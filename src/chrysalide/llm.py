@@ -30,7 +30,7 @@ class LlmConfig:
     """Configuration lue dans l'environnement ; la clé n'est jamais journalisée.
 
     ``url`` est l'URL de base de l'API, se terminant par ``/v1``
-    (exemple : ``http://localhost:11434/v1`` pour Ollama) ; le client y ajoute
+    (exemple : ``http://127.0.0.1:11434/v1`` pour Ollama) ; le client y ajoute
     ``/chat/completions``.
     """
 
@@ -39,6 +39,7 @@ class LlmConfig:
     api_key: str | None = field(default=None, repr=False)
     timeout: float = _DEFAULT_TIMEOUT_SECONDS
     reasoning_effort: str | None = None
+    temperature: float | None = 0
 
     def __post_init__(self) -> None:
         parts = urllib.parse.urlsplit(self.url)
@@ -77,7 +78,25 @@ class LlmConfig:
             api_key=environ.get("CHRYSALIDE_LLM_API_KEY"),
             timeout=timeout,
             reasoning_effort=environ.get("CHRYSALIDE_LLM_REASONING_EFFORT") or None,
+            temperature=_parse_temperature(environ.get("CHRYSALIDE_LLM_TEMPERATURE")),
         )
+
+
+def _parse_temperature(value: str | None) -> float | None:
+    """Valide la température ; None en retour signifie que le champ est omis."""
+    if not value:
+        return 0
+    if value == "aucune":
+        return None
+
+    message = "CHRYSALIDE_LLM_TEMPERATURE doit être un nombre de 0 à 2 ou « aucune »."
+    try:
+        temperature = float(value)
+    except ValueError:
+        raise LlmError(message) from None
+    if not 0 <= temperature <= 2:
+        raise LlmError(message)
+    return temperature
 
 
 def _read_env_file(path: Path) -> dict[str, str]:
@@ -135,7 +154,7 @@ def extract_message_content(payload: object) -> str:
 
 
 class OpenAiCompatibleClient:
-    """Appelle /chat/completions avec temperature 0 et un délai borné."""
+    """Appelle /chat/completions avec une température configurable et un délai borné."""
 
     def __init__(self, config: LlmConfig) -> None:
         self._config = config
@@ -145,8 +164,9 @@ class OpenAiCompatibleClient:
         fields: dict[str, object] = {
             "model": self._config.model,
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0,
         }
+        if self._config.temperature is not None:
+            fields["temperature"] = self._config.temperature
         if self._config.reasoning_effort:
             fields["reasoning_effort"] = self._config.reasoning_effort
         body = json.dumps(fields).encode("utf-8")
@@ -166,6 +186,11 @@ class OpenAiCompatibleClient:
         except TimeoutError as error:
             raise LlmError(timeout_message) from error
         except urllib.error.URLError as error:
+            if isinstance(error, urllib.error.HTTPError) and error.code == 400:
+                raise LlmError(
+                    "Appel au serveur LLM impossible : HTTP 400. "
+                    "Essayer CHRYSALIDE_LLM_TEMPERATURE=aucune."
+                ) from None
             if isinstance(error.reason, TimeoutError):
                 raise LlmError(timeout_message) from error
             raise LlmError(f"Appel au serveur LLM impossible : {error.reason}") from error

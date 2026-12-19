@@ -2,6 +2,7 @@
 
 import json
 import urllib.error
+from io import BytesIO
 
 import pytest
 
@@ -105,6 +106,18 @@ def test_from_env_rejette_un_timeout_invalide(value):
         )
 
 
+@pytest.mark.parametrize("value", ["chaud", "-0.1", "2.1", "nan"])
+def test_from_env_rejette_une_temperature_invalide(value: str) -> None:
+    with pytest.raises(LlmError, match="CHRYSALIDE_LLM_TEMPERATURE.*0 à 2.*aucune"):
+        LlmConfig.from_env(
+            {
+                "CHRYSALIDE_LLM_URL": "http://127.0.0.1/v1",
+                "CHRYSALIDE_LLM_MODEL": "m",
+                "CHRYSALIDE_LLM_TEMPERATURE": value,
+            }
+        )
+
+
 @pytest.mark.parametrize("url", ["file:///tmp/reponses.json", "ftp://serveur/v1"])
 def test_from_env_rejette_les_schemas_non_http(url):
     with pytest.raises(LlmError):
@@ -194,6 +207,28 @@ def test_complete_construit_la_requete(capture):
     assert "reasoning_effort" not in body
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"), [(None, 0), ("", 0), ("0", 0), ("0.7", 0.7), ("2", 2), ("aucune", None)]
+)
+def test_complete_applique_la_temperature_de_l_environnement(
+    capture, value: str | None, expected: float | None
+) -> None:
+    environ = {
+        "CHRYSALIDE_LLM_URL": "http://127.0.0.1:11434/v1",
+        "CHRYSALIDE_LLM_MODEL": "m",
+    }
+    if value is not None:
+        environ["CHRYSALIDE_LLM_TEMPERATURE"] = value
+    config = LlmConfig.from_env(environ)
+    assert config is not None
+    OpenAiCompatibleClient(config).complete("q")
+    body = json.loads(capture["request"].data)
+    if expected is None:
+        assert "temperature" not in body
+    else:
+        assert body["temperature"] == expected
+
+
 def test_complete_envoie_reasoning_effort_quand_la_variable_est_definie(capture):
     config = LlmConfig.from_env(
         {
@@ -227,6 +262,31 @@ def test_complete_convertit_urlerror_en_llmerror(monkeypatch):
     client = OpenAiCompatibleClient(LlmConfig(url="http://localhost:1/v1", model="m"))
     with pytest.raises(LlmError, match="impossible"):
         client.complete("q")
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"), [(400, "Bad Request : cle-factice"), (401, "Unauthorized")]
+)
+def test_complete_signale_l_erreur_http_sans_divulguer_le_corps(
+    monkeypatch, code: int, reason: str
+) -> None:
+    def fake_urlopen(request, timeout=None) -> None:
+        raise urllib.error.HTTPError(
+            request.full_url, code, reason, None, BytesIO(b"corps prive")
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    config = LlmConfig(url="http://127.0.0.1/v1", model="m", api_key="cle-factice")
+    with pytest.raises(LlmError) as error:
+        OpenAiCompatibleClient(config).complete("q")
+    message = str(error.value)
+    if code == 400:
+        assert "HTTP 400" in message
+        assert "CHRYSALIDE_LLM_TEMPERATURE=aucune" in message
+    else:
+        assert message == "Appel au serveur LLM impossible : Unauthorized"
+    assert "corps prive" not in message
+    assert "cle-factice" not in message
 
 
 def test_complete_signale_le_depassement_de_delai(monkeypatch):
