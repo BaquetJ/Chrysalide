@@ -19,23 +19,22 @@ from chrysalide.deps import Proposal, resolve_packages
 from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient, llm_environ
 from chrysalide.notebook import (
     REMOTE_FILE_AVAILABILITY,
-    NotebookFileReference,
     NotebookFormatError,
     NotebookSummary,
     inspect_notebook,
+    missing_inputs,
 )
 from chrysalide.packages import is_valid_package_name
-from chrysalide.paths import PathProposal, propose_project_paths, replace_paths
+from chrysalide.paths import (
+    PathProposal,
+    apply_proposals,
+    cell_text,
+    copy_content,
+    copy_path,
+    notebook_proposals,
+    proposal_lines,
+)
 from chrysalide.ui import run_ui
-
-
-def _missing_inputs(summary: NotebookSummary) -> list[NotebookFileReference]:
-    return [
-        reference
-        for reference in summary.file_references
-        if reference.operation == "lecture"
-        and reference.availability == "absent à l'emplacement vérifié"
-    ]
 
 
 def _format_summary(summary: NotebookSummary) -> str:
@@ -93,11 +92,11 @@ def _format_summary(summary: NotebookSummary) -> str:
             lines.append("  Aucun détecté.")
 
     checklist: list[str] = []
-    missing_inputs = _missing_inputs(summary)
-    if missing_inputs:
+    missing = missing_inputs(summary)
+    if missing:
         checklist.append(
             "fournir ou corriger les fichiers lus absents : "
-            + ", ".join(reference.expression for reference in missing_inputs)
+            + ", ".join(reference.expression for reference in missing)
         )
 
     remote_addresses = [
@@ -289,15 +288,11 @@ def _run_deps(summary: NotebookSummary, output: Path, config: LlmConfig | None) 
 
 def _confirm_path(cell_number: int, text: str, proposal: PathProposal) -> bool:
     """Demande l'accord sur un aperçu avant/après, en signalant les chemins déduits."""
-    replaced = replace_paths(text, [proposal])
-    line_start = text.rfind("\n", 0, proposal.start) + 1
-    line_end = text.find("\n", proposal.end)
-    line_end = len(text) if line_end == -1 else line_end
-    shift = len(replaced) - len(text)
+    before, after = proposal_lines(text, proposal)
     print(f"\nCellule {cell_number}")
-    for line in text[line_start:line_end].splitlines():
+    for line in before:
         print(f"- {line}")
-    for line in replaced[line_start:line_end + shift].splitlines():
+    for line in after:
         print(f"+ {line}")
     if proposal.deduced:
         print("Déduit de la fin du chemin, trouvée dans le projet : à vérifier.")
@@ -309,43 +304,24 @@ def _confirm_path(cell_number: int, text: str, proposal: PathProposal) -> bool:
             return False
 
 
-def _cell_text(cell: dict) -> str:
-    source = cell["source"]
-    return source if isinstance(source, str) else "".join(source)
-
-
-def _ask_replacements(cells: list, project_dir: Path) -> int:
-    """Applique en mémoire les seuls remplacements acceptés dans les cellules de code.
-
-    Préserve la forme de la source : texte ou liste de lignes.
-    """
-    accepted = 0
-    for index, cell in enumerate(cells):
-        if cell["cell_type"] != "code":
-            continue
-        text = _cell_text(cell)
-        kept = []
-        for proposal in propose_project_paths(text, project_dir):
-            if proposal.relative is None:
-                print(
-                    f"\nCellule {index + 1} : {proposal.original} : "
-                    "hors du dossier du projet, à remplacer à la main."
-                )
-            elif _confirm_path(index + 1, text, proposal):
-                kept.append(proposal)
-        if kept:
-            new_text = replace_paths(text, kept)
-            if isinstance(cell["source"], list):
-                new_text = re.findall(r"[^\n]*\n|[^\n]+", new_text)
-            cell["source"] = new_text
-            accepted += len(kept)
-    return accepted
+def _ask_replacements(cells: list[dict], proposals: list[tuple[int, PathProposal]]) -> int:
+    """Applique en mémoire les seuls remplacements acceptés."""
+    accepted = []
+    for index, proposal in proposals:
+        if proposal.relative is None:
+            print(
+                f"\nCellule {index + 1} : {proposal.original} : "
+                "hors du dossier du projet, à remplacer à la main."
+            )
+        elif _confirm_path(index + 1, cell_text(cells[index]), proposal):
+            accepted.append((index, proposal))
+    return apply_proposals(cells, accepted)
 
 
 def _print_paths_report(original: NotebookSummary, copy: NotebookSummary) -> None:
     """Compare les lectures absentes et signale les chemins dynamiques de la copie."""
-    before = len(_missing_inputs(original))
-    missing = _missing_inputs(copy)
+    before = len(missing_inputs(original))
+    missing = missing_inputs(copy)
     print("Vérification de la copie (analyse statique, sans l'exécuter) :")
     print(f"  Fichiers lus absents : {before} avant, {len(missing)} après")
     for reference in missing:
@@ -369,23 +345,18 @@ def _run_paths(summary: NotebookSummary, output: Path) -> int:
             "Cellules de code non analysées "
             f"(syntaxe non Python standard) : {summary.unanalyzed_code_cells}"
         )
-    needs_question = any(
-        proposal.relative is not None
-        for cell in notebook["cells"]
-        if cell["cell_type"] == "code"
-        for proposal in propose_project_paths(_cell_text(cell), summary.project_dir)
-    )
+    proposals = notebook_proposals(notebook["cells"], summary.project_dir)
+    needs_question = any(proposal.relative is not None for _, proposal in proposals)
     if needs_question and not _is_interactive():
         print("Entrée non interactive, aucun fichier écrit.", file=sys.stderr)
         return 1
 
     try:
-        accepted = _ask_replacements(notebook["cells"], summary.project_dir)
+        accepted = _ask_replacements(notebook["cells"], proposals)
         if not accepted:
             print("Aucun remplacement accepté, aucun fichier écrit.")
             return 0
-        content = json.dumps(notebook, indent=1, ensure_ascii=False) + "\n"
-        if not _write_file(output, content):
+        if not _write_file(output, copy_content(notebook)):
             return 0
     except EOFError:
         print("Fin de saisie, aucun fichier écrit.", file=sys.stderr)
@@ -460,9 +431,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     output = arguments.output
     if arguments.command == "paths" and output is None:
-        output = arguments.notebook.with_name(
-            f"{arguments.notebook.stem}.chrysalide.ipynb"
-        )
+        output = copy_path(arguments.notebook)
     if output.exists() and output.samefile(arguments.notebook):
         command_parser = paths_parser if arguments.command == "paths" else deps_parser
         command_parser.error("--output désigne le notebook d'origine, qui n'est jamais modifié.")

@@ -60,7 +60,7 @@ terminal.
 ## ui
 
 `python -m chrysalide ui` affiche l'adresse dans le terminal et ouvre une page
-locale en lecture seule. Saisissez le chemin du notebook, puis cliquez sur
+locale. Saisissez le chemin du notebook, puis cliquez sur
 « Analyser » ou appuyez sur Entrée. Ctrl+C dans le terminal arrête le serveur.
 
 ```powershell
@@ -70,10 +70,22 @@ python -m chrysalide ui mon-projet\notebooks\analyse.ipynb --project-dir mon-pro
 Si un notebook est fourni, la page l'analyse dès l'ouverture. Sans dossier de
 projet, elle utilise celui du notebook. Le notebook n'est ni exécuté ni modifié.
 
+« Analyser » met à jour les onglets « Bilan » et « Chemins ». Dans « Chemins »,
+acceptez, modifiez ou refusez les remplacements proposés. « Modifier » permet
+de saisir un chemin à la place, même si aucun chemin n'a été trouvé. L'aperçu
+se met à jour pendant la saisie ; vider le champ revient à refuser. Préférez
+un chemin relatif au projet et vérifiez qu'il existe. « Écrire la copie »
+applique uniquement les chemins acceptés ou modifiés dans `<nom>.chrysalide.ipynb`,
+à côté du notebook d'origine. Le nom de la copie est fixe et son écrasement
+demande confirmation. L'original n'est jamais modifié. La page indique le
+dossier d'exécution, compte les chemins acceptés et modifiés et compare les
+fichiers lus absents avant et après. La commande `paths` ne propose pas la
+saisie manuelle.
+
 HTTP suffit ici : le serveur écoute uniquement sur `127.0.0.1` et les échanges
 ne quittent pas l'ordinateur. L'adresse contient un jeton aléatoire et les
 chemins préremplis après le `#`, une partie que le navigateur n'envoie pas
-au serveur. La page transmet le jeton dans un en-tête pour autoriser l'analyse.
+au serveur. La page transmet le jeton dans un en-tête pour autoriser les requêtes.
 Ne partagez pas l'adresse complète.
 
 ## deps

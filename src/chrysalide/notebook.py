@@ -93,6 +93,16 @@ class NotebookSummary:
     ignored_ipython_lines: int
 
 
+def missing_inputs(summary: NotebookSummary) -> list[NotebookFileReference]:
+    """Renvoie les lectures dont le fichier est absent à l'emplacement vérifié."""
+    return [
+        reference
+        for reference in summary.file_references
+        if reference.operation == "lecture"
+        and reference.availability == "absent à l'emplacement vérifié"
+    ]
+
+
 def _uncertain_path_names(trees: Iterable[ast.Module]) -> set[str]:
     """Renvoie les noms des paramètres et ceux modifiés hors des affectations directes.
 

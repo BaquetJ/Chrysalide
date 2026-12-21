@@ -6,6 +6,7 @@ Les remplacements portent sur le texte des cellules, sans écrire de fichier.
 """
 
 import ast
+import json
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
@@ -79,7 +80,7 @@ def _literal(old_literal: str, value: str) -> str:
     match = re.match(r"([A-Za-z]*)('''|\"\"\"|'|\")", old_literal)
     assert match is not None
     prefix, quote = match.groups()
-    if "r" in prefix.lower() and "\\" not in value and quote[0] not in value:
+    if "r" in prefix.lower() and not any(character in value for character in "\\'\"\n\r"):
         return f"{prefix}{quote}{value}{quote}"
     # Un préfixe r ne peut pas représenter tous les caractères : on échappe sans lui.
     escaped = value.replace("\\", "\\\\").replace(quote[0], "\\" + quote[0])
@@ -162,3 +163,57 @@ def propose_project_paths(source: str, project_dir: Path) -> tuple[PathProposal,
                 proposal = replace(proposal, relative=relative, deduced=True)
         proposals.append(proposal)
     return tuple(proposals)
+
+
+def cell_text(cell: dict) -> str:
+    """Réunit les lignes d'une source de cellule si nécessaire."""
+    source = cell["source"]
+    return source if isinstance(source, str) else "".join(source)
+
+
+def notebook_proposals(cells: list[dict], project_dir: Path) -> list[tuple[int, PathProposal]]:
+    """Liste les propositions dans l'ordre des cellules de code et de leur texte."""
+    return [
+        (index, proposal)
+        for index, cell in enumerate(cells)
+        if cell["cell_type"] == "code"
+        for proposal in propose_project_paths(cell_text(cell), project_dir)
+    ]
+
+
+def proposal_context(text: str, proposal: PathProposal) -> tuple[str, str, str]:
+    """Découpe les lignes touchées en contexte avant, littéral et contexte après."""
+    line_start = text.rfind("\n", 0, proposal.start) + 1
+    line_end = text.find("\n", proposal.end)
+    line_end = len(text) if line_end == -1 else line_end
+    return text[line_start:proposal.start], text[proposal.start:proposal.end], text[proposal.end:line_end]
+
+
+def proposal_lines(text: str, proposal: PathProposal) -> tuple[list[str], list[str]]:
+    """Extrait les lignes touchées avant et après le remplacement."""
+    before, literal, after = proposal_context(text, proposal)
+    replacement = literal if proposal.relative is None else _literal(literal, proposal.relative)
+    return (before + literal + after).splitlines(), (before + replacement + after).splitlines()
+
+
+def apply_proposals(cells: list[dict], accepted: Iterable[tuple[int, PathProposal]]) -> int:
+    """Applique les remplacements retenus et préserve la forme de chaque source."""
+    by_cell: dict[int, list[PathProposal]] = {}
+    for index, proposal in accepted:
+        if proposal.relative is not None:
+            by_cell.setdefault(index, []).append(proposal)
+    for index, proposals in by_cell.items():
+        cell = cells[index]
+        text = replace_paths(cell_text(cell), proposals)
+        cell["source"] = re.findall(r"[^\n]*\n|[^\n]+", text) if isinstance(cell["source"], list) else text
+    return sum(map(len, by_cell.values()))
+
+
+def copy_path(notebook: Path) -> Path:
+    """Renvoie le chemin par défaut de la copie, à côté de l'original."""
+    return notebook.with_name(f"{notebook.stem}.chrysalide.ipynb")
+
+
+def copy_content(notebook: dict) -> str:
+    """Sérialise un notebook dans le format commun des copies."""
+    return json.dumps(notebook, indent=1, ensure_ascii=False) + "\n"

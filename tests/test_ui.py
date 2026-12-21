@@ -1,6 +1,8 @@
+import ast
 import json
 import re
 from collections.abc import Iterator
+from hashlib import sha256
 from http.client import HTTPConnection
 from pathlib import Path
 from threading import Thread
@@ -8,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from chrysalide import ui
+from chrysalide import cli, paths, ui
 from chrysalide.cli import main
 
 
@@ -244,3 +246,213 @@ def test_la_commande_ouvre_l_adresse_et_s_arrete_sur_ctrl_c(
     assert main(["ui", *args]) == 0
     assert len(opened) == 1
     assert opened[0] in capsys.readouterr().out
+
+
+@pytest.fixture
+def notebook_paths(tmp_path: Path) -> Path:
+    path = tmp_path / "analyse.ipynb"
+    (tmp_path / "données.csv").touch()
+    (tmp_path / "refus.csv").touch()
+    path.write_text(json.dumps({
+        "nbformat": 4,
+        "cells": [
+            {"cell_type": "markdown", "source": "Analyse"},
+            {"cell_type": "code", "source": [
+                'open("/home/projet-chrysalide-inexistant/données.csv")\n',
+                'open("/home/projet-chrysalide-inexistant/refus.csv")\n',
+                'open("/home/projet-chrysalide-inexistant/introuvable.csv")\n',
+                "open(variable)",
+            ]},
+        ],
+    }), encoding="utf-8")
+    return path
+
+
+def _post_paths(
+    server: ui._UiServer, action: str, notebook: Path, **kwargs: object
+) -> tuple[int, dict]:
+    payload = {"notebook": str(notebook), "project_dir": str(notebook.parent), **kwargs}
+    status, response = _request(
+        server, "POST", f"/api/paths/{action}", json.dumps(payload).encode(),
+        {"Content-Type": "application/json", "X-Chrysalide-Token": "jeton-de-test"},
+    )
+    return status, json.loads(response)
+
+
+def test_ecrit_la_meme_copie_que_paths_sans_modifier_l_original(
+    server: ui._UiServer, notebook_paths: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = notebook_paths.read_bytes()
+    output = notebook_paths.with_name("analyse.chrysalide.ipynb")
+    status, data = _post_paths(server, "propose", notebook_paths)
+    assert status == 200
+    assert data["sha256"] == sha256(original).hexdigest()
+    assert data["copy_name"] == output.name
+    assert data["proposals"][0] == {
+        "id": 0, "cell_number": 2, "original": "/home/projet-chrysalide-inexistant/données.csv",
+        "relative": "données.csv", "deduced": True,
+        "before": ['open("/home/projet-chrysalide-inexistant/données.csv")'],
+        "after": ['open("données.csv")'],
+    }
+    assert [(p["id"], p["relative"]) for p in data["proposals"]] == [
+        (0, "données.csv"), (1, "refus.csv"), (2, None),
+    ]
+    assert not output.exists()
+    alternative = output.with_name("autre.ipynb")
+    status, report = _post_paths(
+        server, "write", notebook_paths, sha256=data["sha256"], accepted=[0],
+        overwrite=False, output=str(alternative), replacement="injecté",
+    )
+    assert status == 200
+    assert report == {
+        "path": str(output), "replacements": 1, "project_dir": str(notebook_paths.parent),
+        "accepted": 1, "edited": 0,
+        "missing_before": 3, "missing_after": 2, "dynamic": 1,
+        "remaining": [
+            {"expression": "'/home/projet-chrysalide-inexistant/introuvable.csv'", "cell_number": 2},
+            {"expression": "'/home/projet-chrysalide-inexistant/refus.csv'", "cell_number": 2},
+        ],
+    }
+    assert not alternative.exists()
+    monkeypatch.setattr(cli, "_is_interactive", lambda: True)
+    choices = iter(["o", "n"])
+    monkeypatch.setattr("builtins.input", lambda _: next(choices))
+    assert main(["paths", str(notebook_paths), "--output", str(alternative)]) == 0
+    assert output.read_bytes() == alternative.read_bytes()
+    assert notebook_paths.read_bytes() == original
+
+
+@pytest.mark.parametrize("accepted", [[], [3], [0, 0], [2], [True], ["0"]])
+def test_refuse_les_choix_invalides_sans_ecrire(
+    server: ui._UiServer, notebook_paths: Path, accepted: list
+) -> None:
+    digest = sha256(notebook_paths.read_bytes()).hexdigest()
+    status, data = _post_paths(server, "write", notebook_paths, sha256=digest, accepted=accepted)
+    assert status == 400
+    assert data["error"]
+    assert not notebook_paths.with_name("analyse.chrysalide.ipynb").exists()
+
+
+def test_refuse_une_analyse_perimee_sans_ecrire(server: ui._UiServer, notebook_paths: Path) -> None:
+    digest = sha256(notebook_paths.read_bytes()).hexdigest()
+    with notebook_paths.open("ab") as stream:
+        stream.write(b"\n")
+    status, data = _post_paths(server, "write", notebook_paths, sha256=digest, accepted=[0])
+    assert status == 409
+    assert data == {"error": "Le notebook a changé depuis l'analyse. Relancez l'analyse."}
+    assert not notebook_paths.with_name("analyse.chrysalide.ipynb").exists()
+
+
+def test_confirme_l_ecrasement_de_la_copie(server: ui._UiServer, notebook_paths: Path) -> None:
+    original = notebook_paths.read_bytes()
+    output = notebook_paths.with_name("analyse.chrysalide.ipynb")
+    output.write_bytes(b"ancienne copie")
+    payload = {"sha256": sha256(original).hexdigest(), "accepted": [0]}
+    status, data = _post_paths(server, "write", notebook_paths, **payload, overwrite=False)
+    assert status == 409
+    assert data == {"error": "La copie existe déjà.", "exists": True}
+    assert output.read_bytes() == b"ancienne copie"
+    assert _post_paths(server, "write", notebook_paths, **payload, overwrite=True)[0] == 200
+    assert 'open("données.csv")\n' in json.loads(output.read_bytes())["cells"][1]["source"]
+    assert notebook_paths.read_bytes() == original
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_refuse_une_copie_qui_designe_l_original(
+    server: ui._UiServer, notebook_paths: Path, overwrite: bool
+) -> None:
+    original = notebook_paths.read_bytes()
+    output = notebook_paths.with_name("analyse.chrysalide.ipynb")
+    output.hardlink_to(notebook_paths)
+    status, data = _post_paths(
+        server, "write", notebook_paths, sha256=sha256(original).hexdigest(), accepted=[0],
+        overwrite=overwrite,
+    )
+    assert status == 400
+    assert "désigne le notebook d'origine" in data["error"]
+    assert output.samefile(notebook_paths)
+    assert notebook_paths.read_bytes() == original
+
+
+@pytest.mark.parametrize("action", ["propose", "write"])
+@pytest.mark.parametrize("override", [
+    {"X-Chrysalide-Token": "incorrect"}, {"Host": "localhost"},
+])
+def test_protege_les_routes_paths(
+    server: ui._UiServer, action: str, override: dict[str, str]
+) -> None:
+    headers = {"Content-Type": "application/json", "X-Chrysalide-Token": "jeton-de-test", **override}
+    status, _ = _request(server, "POST", f"/api/paths/{action}", b"{}", headers)
+    assert status == 403
+
+
+def test_ecrit_les_chemins_modifies_meme_introuvables(
+    server: ui._UiServer, notebook_paths: Path
+) -> None:
+    original = notebook_paths.read_bytes()
+    status, report = _post_paths(
+        server, "write", notebook_paths, sha256=sha256(original).hexdigest(), accepted=[1],
+        edited=[{"id": 0, "path": "mon chemin.csv"}, {"id": 2, "path": "ailleurs/données.csv"}],
+    )
+    assert status == 200
+    assert (report["accepted"], report["edited"], report["replacements"]) == (1, 2, 3)
+    copy = Path(report["path"])
+    assert json.loads(copy.read_bytes())["cells"][1]["source"] == [
+        'open("mon chemin.csv")\n', 'open("refus.csv")\n',
+        'open("ailleurs/données.csv")\n', "open(variable)",
+    ]
+    assert notebook_paths.read_bytes() == original
+
+
+def test_le_chemin_saisi_reste_un_litteral_python(server: ui._UiServer, notebook_paths: Path) -> None:
+    path = 'a"); print("ceci reste du texte"); # \'\\b'
+    status, report = _post_paths(
+        server, "write", notebook_paths, sha256=sha256(notebook_paths.read_bytes()).hexdigest(),
+        accepted=[], edited=[{"id": 0, "path": path}],
+    )
+    assert status == 200
+    source = json.loads(Path(report["path"]).read_bytes())["cells"][1]["source"]
+    tree = ast.parse("".join(source))
+    assert len(tree.body) == 4
+    first = tree.body[0]
+    assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
+    assert ast.literal_eval(first.value.args[0]) == path
+    assert not any(isinstance(node, ast.Name) and node.id == "print" for node in ast.walk(tree))
+
+
+@pytest.mark.parametrize("path", ["", "a\nb", "a\rb", "a\0b", "a\x85b", "a" * 501])
+def test_refuse_un_chemin_saisi_invalide_sans_ecrire(
+    server: ui._UiServer, notebook_paths: Path, path: str
+) -> None:
+    status, data = _post_paths(
+        server, "write", notebook_paths, sha256=sha256(notebook_paths.read_bytes()).hexdigest(),
+        edited=[{"id": 2, "path": path}],
+    )
+    assert status == 400
+    assert "Le chemin saisi" in data["error"]
+    assert not notebook_paths.with_name("analyse.chrysalide.ipynb").exists()
+
+
+def test_refuse_un_chemin_accepte_et_modifie_sans_ecrire(
+    server: ui._UiServer, notebook_paths: Path
+) -> None:
+    status, data = _post_paths(
+        server, "write", notebook_paths, sha256=sha256(notebook_paths.read_bytes()).hexdigest(),
+        accepted=[0], edited=[{"id": 0, "path": "autre.csv"}],
+    )
+    assert status == 400
+    assert "deux fois" in data["error"]
+    assert not notebook_paths.with_name("analyse.chrysalide.ipynb").exists()
+
+
+def test_refuse_une_cellule_devenue_inanalysable_sans_ecrire(
+    server: ui._UiServer, notebook_paths: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(paths, "replace_paths", lambda *_: "open(")
+    status, data = _post_paths(
+        server, "write", notebook_paths, sha256=sha256(notebook_paths.read_bytes()).hexdigest(),
+        edited=[{"id": 0, "path": "autre.csv"}],
+    )
+    assert status == 400
+    assert data == {"error": "Le remplacement rend la cellule 2 invalide."}
+    assert not notebook_paths.with_name("analyse.chrysalide.ipynb").exists()

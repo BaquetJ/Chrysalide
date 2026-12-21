@@ -1,10 +1,43 @@
 """Tests de la détection des chemins propres à une machine."""
 
+import ast
+from dataclasses import replace
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import pytest
 
-from chrysalide.paths import propose_paths, propose_project_paths, replace_paths
+from chrysalide.paths import (
+    apply_proposals,
+    notebook_proposals,
+    propose_paths,
+    propose_project_paths,
+    replace_paths,
+)
+
+
+def test_applique_les_propositions_sans_convertir_la_liste_de_lignes(tmp_path: Path) -> None:
+    (tmp_path / "données.csv").touch()
+    source = ['note = "à vérifier"\n', 'open("/home/ancien/données.csv")\n', "print(note)"]
+    cells = [
+        {"cell_type": "markdown", "source": source.copy()},
+        {"cell_type": "code", "source": source.copy()},
+    ]
+
+    accepted = notebook_proposals(cells, tmp_path)
+    assert apply_proposals(cells, accepted) == 1
+    assert cells[0]["source"] == source
+    assert cells[1]["source"] == [source[0], 'open("données.csv")\n', source[2]]
+
+
+@pytest.mark.parametrize("value", ["a\\b", "a'b", 'a"b', "a\nb", "a\rb"])
+def test_abandonne_le_prefixe_brut_sans_changer_la_valeur(value: str) -> None:
+    source = 'r"/home/alex/projet/fichier.csv"'
+    (proposal,) = propose_paths(source, PurePosixPath("/home/alex/projet"))
+
+    literal = replace_paths(source, [replace(proposal, relative=value)])
+
+    assert literal.startswith('"')
+    assert ast.literal_eval(literal) == value
 
 
 def test_positions_exactes_d_un_chemin_apres_une_magique_avec_accents() -> None:

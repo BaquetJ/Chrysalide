@@ -1,7 +1,7 @@
 """Sert le bilan d'inspection dans un navigateur, sur la boucle locale.
 
-Le serveur ne lance pas le code du notebook et n'écrit aucun fichier.
-Le contrôle de l'hôte et le jeton protègent l'accès à l'analyse depuis le navigateur.
+Le serveur ne lance pas le code du notebook et n'écrit qu'une copie sur demande.
+Le contrôle de l'hôte et le jeton protègent l'analyse et l'écriture depuis le navigateur.
 """
 
 from __future__ import annotations
@@ -10,16 +10,32 @@ import json
 import secrets
 import sys
 import webbrowser
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from unicodedata import category
 from urllib.parse import urlencode
 
+from chrysalide.cells import parse_cell
 from chrysalide.notebook import (
     REMOTE_FILE_AVAILABILITY,
     NotebookFormatError,
     NotebookSummary,
     inspect_notebook,
+    missing_inputs,
+)
+from chrysalide.paths import (
+    PathProposal,
+    apply_proposals,
+    cell_text,
+    copy_content,
+    copy_path,
+    notebook_proposals,
+    proposal_context,
+    proposal_lines,
 )
 
 _HOST = "127.0.0.1"
@@ -29,6 +45,16 @@ _ASSETS = {
     "/": ("ui.html", "text/html; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
 }
+_POST_ROUTES = {"/api/inspect", "/api/paths/propose", "/api/paths/write"}
+_CHANGED = "Le notebook a changé depuis l'analyse. Relancez l'analyse."
+
+
+class _PathsConflict(Exception):
+    """Signale un conflit d'écriture ou une analyse périmée."""
+
+    def __init__(self, message: str, *, exists: bool = False) -> None:
+        super().__init__(message)
+        self.exists = exists
 
 
 def _clean_path(path: str) -> str:
@@ -38,14 +64,17 @@ def _clean_path(path: str) -> str:
     return path
 
 
-def _inspect_body(body: bytes) -> NotebookSummary:
-    """Valide la saisie du formulaire avant de la transmettre à l'inspecteur."""
+def _json_body(body: bytes) -> dict:
     try:
         payload = json.loads(body.decode("utf-8"))
     except (ValueError, RecursionError) as error:
         raise NotebookFormatError("Le corps de la requête n'est pas un JSON valide.") from error
     if not isinstance(payload, dict):
         raise NotebookFormatError("La requête doit contenir un objet JSON.")
+    return payload
+
+
+def _input_paths(payload: dict) -> tuple[str, str | None]:
     notebook = payload.get("notebook")
     project_dir = payload.get("project_dir", "")
     if not isinstance(notebook, str) or not isinstance(project_dir, str):
@@ -53,7 +82,143 @@ def _inspect_body(body: bytes) -> NotebookSummary:
     notebook = _clean_path(notebook)
     if not notebook:
         raise NotebookFormatError("Indiquez le chemin du notebook.")
-    return inspect_notebook(notebook, project_dir=_clean_path(project_dir) or None)
+    return notebook, _clean_path(project_dir) or None
+
+
+def _proposal_json(identifier: int, index: int, cell: dict, proposal: PathProposal) -> dict:
+    before, after = proposal_lines(cell_text(cell), proposal)
+    return {
+        "id": identifier, "cell_number": index + 1, "original": proposal.original,
+        "relative": proposal.relative, "deduced": proposal.deduced, "before": before, "after": after,
+    }
+
+
+def _proposal_id(identifier: object, count: int, seen: set[int]) -> int:
+    if type(identifier) is not int or not 0 <= identifier < count:
+        raise NotebookFormatError("Une proposition sélectionnée est inconnue.")
+    if identifier in seen:
+        raise NotebookFormatError("Une proposition ne peut pas être sélectionnée deux fois.")
+    seen.add(identifier)
+    return identifier
+
+
+def _edited_path(path: object) -> str:
+    if not isinstance(path, str) or not 1 <= len(path) <= 500:
+        raise NotebookFormatError("Le chemin saisi doit contenir entre 1 et 500 caractères.")
+    if any(category(character) in {"Cc", "Cs"} for character in path):
+        raise NotebookFormatError("Le chemin saisi contient un caractère de contrôle ou invalide.")
+    return path
+
+
+def _apply_choices(
+    payload: dict, cells: list[dict], proposals: list[tuple[int, PathProposal]]
+) -> tuple[int, int]:
+    """Valide tous les choix et les cellules réécrites avant l'écriture de la copie."""
+    ids = payload.get("accepted", [])
+    edits = payload.get("edited", [])
+    if not isinstance(ids, list) or not isinstance(edits, list):
+        raise NotebookFormatError("Les propositions acceptées et modifiées doivent être des listes.")
+    if not ids and not edits:
+        raise NotebookFormatError("Acceptez ou modifiez au moins une proposition avant d'écrire la copie.")
+    accepted = []
+    seen: set[int] = set()
+    for choice in ids:
+        index, proposal = proposals[_proposal_id(choice, len(proposals), seen)]
+        if proposal.relative is None:
+            raise NotebookFormatError("Une proposition acceptée n'a pas de chemin relatif.")
+        accepted.append((index, proposal))
+    for edit in edits:
+        if not isinstance(edit, dict):
+            raise NotebookFormatError("Une proposition modifiée doit contenir un identifiant et un chemin.")
+        index, proposal = proposals[_proposal_id(edit.get("id"), len(proposals), seen)]
+        accepted.append((index, replace(proposal, relative=_edited_path(edit.get("path")))))
+    apply_proposals(cells, accepted)
+    for index in sorted({index for index, _ in accepted}):
+        if parse_cell(cell_text(cells[index])) is None:
+            raise NotebookFormatError(f"Le remplacement rend la cellule {index + 1} invalide.")
+    return len(ids), len(edits)
+
+
+def _save_copy(original: Path, output: Path, content: str, overwrite: bool) -> None:
+    """Refuse l'original et remplace la copie sans suivre un éventuel lien."""
+    temporary = None
+    try:
+        try:
+            same_file = output.samefile(original)
+        except FileNotFoundError:
+            same_file = False
+        if same_file:
+            raise NotebookFormatError("La copie désigne le notebook d'origine, qui n'est jamais modifié.")
+        if not overwrite:
+            with output.open("x", encoding="utf-8") as stream:
+                stream.write(content)
+            return
+        # Un remplacement atomique ne tronque jamais la cible d'un lien.
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=output.parent, delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(content)
+        temporary.replace(output)
+    except FileExistsError as error:
+        raise _PathsConflict("La copie existe déjà.", exists=True) from error
+    except OSError as error:
+        raise NotebookFormatError(f"Impossible d'écrire la copie du notebook : {error}") from error
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _copy_report(summary: NotebookSummary, output: Path, accepted: int, edited: int) -> dict:
+    copy = inspect_notebook(output, project_dir=summary.project_dir)
+    missing = missing_inputs(copy)
+    return {
+        "path": str(output), "project_dir": str(copy.project_dir),
+        "replacements": accepted + edited, "accepted": accepted, "edited": edited,
+        "missing_before": len(missing_inputs(summary)), "missing_after": len(missing),
+        "remaining": [
+            {"expression": reference.expression, "cell_number": reference.cell_number}
+            for reference in missing
+        ],
+        "dynamic": sum(
+            reference.availability == "chemin dynamique, non vérifié"
+            for reference in copy.file_references
+        ),
+    }
+
+
+def _paths_response(payload: dict, notebook: Path, project_dir: str | None, *, write: bool) -> dict:
+    """Vérifie l'état du fichier puis génère les choix ou écrit ceux qui sont retenus."""
+    content = notebook.read_bytes()
+    digest = sha256(content).hexdigest()
+    overwrite = payload.get("overwrite", False)
+    if write:
+        if not isinstance(payload.get("sha256"), str) or not isinstance(overwrite, bool):
+            raise NotebookFormatError("L'empreinte ou le choix d'écrasement est invalide.")
+        if payload["sha256"] != digest:
+            raise _PathsConflict(_CHANGED)
+    summary = inspect_notebook(notebook, project_dir=project_dir)
+    # L'inspecteur relit le fichier : ne pas utiliser son bilan si le contenu a changé.
+    if notebook.read_bytes() != content:
+        raise _PathsConflict(_CHANGED)
+    document = json.loads(content.decode("utf-8"))
+    cells = document["cells"]
+    proposals = notebook_proposals(cells, summary.project_dir)
+    output = copy_path(notebook)
+    if not write:
+        return {
+            "sha256": digest, "copy_name": output.name,
+            "proposals": [
+                _proposal_json(identifier, index, cells[index], proposal)
+                for identifier, (index, proposal) in enumerate(proposals)
+            ],
+            "edit_contexts": [
+                proposal_context(cell_text(cells[index]), proposal) for index, proposal in proposals
+            ],
+        }
+    accepted, edited = _apply_choices(payload, cells, proposals)
+    _save_copy(notebook, output, copy_content(document), overwrite)
+    return _copy_report(summary, output, accepted, edited)
 
 
 def _summary_json(summary: NotebookSummary) -> bytes:
@@ -137,7 +302,7 @@ class _UiHandler(BaseHTTPRequestHandler):
             return False
         if not (
             (self.command == "GET" and self.path in _ASSETS)
-            or (self.command == "POST" and self.path == "/api/inspect")
+            or (self.command == "POST" and self.path in _POST_ROUTES)
         ):
             self._error(404, "Page introuvable.")
             return False
@@ -151,8 +316,9 @@ class _UiHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _error(self, status: int, message: str) -> None:
-        self._send(status, "application/json", json.dumps({"error": message}).encode("utf-8"))
+    def _error(self, status: int, message: str, *, exists: bool = False) -> None:
+        data = {"error": message, "exists": True} if exists else {"error": message}
+        self._send(status, "application/json", json.dumps(data).encode("utf-8"))
 
     def do_GET(self) -> None:
         """Sert une des deux ressources embarquées."""
@@ -160,7 +326,7 @@ class _UiHandler(BaseHTTPRequestHandler):
         self._send(200, content_type, files("chrysalide").joinpath(filename).read_bytes())
 
     def do_POST(self) -> None:
-        """Authentifie et borne la requête avant de lancer l'inspection."""
+        """Authentifie et borne la requête avant de traiter l'action."""
         tokens = self.headers.get_all("X-Chrysalide-Token", [])
         if len(tokens) != 1 or not secrets.compare_digest(
             tokens[0].encode("utf-8"), self.server.token
@@ -180,15 +346,25 @@ class _UiHandler(BaseHTTPRequestHandler):
         if length > _MAX_BODY:
             self._error(413, "La requête dépasse 64 Ko.")
             return
-        self._inspect(length)
+        self._handle_post(length)
 
-    def _inspect(self, length: int) -> None:
+    def _handle_post(self, length: int) -> None:
         try:
             body = self.rfile.read(length)
             self._body_read = len(body)
             if self._body_read != length:
                 raise NotebookFormatError("Le corps de la requête est incomplet.")
-            summary = _inspect_body(body)
+            payload = _json_body(body)
+            notebook, project_dir = _input_paths(payload)
+            if self.path == "/api/inspect":
+                response = _summary_json(inspect_notebook(notebook, project_dir=project_dir))
+            else:
+                data = _paths_response(
+                    payload, Path(notebook), project_dir, write=self.path == "/api/paths/write",
+                )
+                response = json.dumps(data).encode("utf-8")
+        except _PathsConflict as error:
+            self._error(409, str(error), exists=error.exists)
         except NotebookFormatError as error:
             self._error(400, str(error))
         except FileNotFoundError as error:
@@ -202,7 +378,7 @@ class _UiHandler(BaseHTTPRequestHandler):
         except (OSError, ValueError, RecursionError) as error:
             self._error(400, f"Impossible de lire le notebook ou le dossier du projet : {error}")
         else:
-            self._send(200, "application/json", _summary_json(summary))
+            self._send(200, "application/json", response)
 
 
 def run_ui(notebook: str | None = None, project_dir: str | None = None) -> int:

@@ -42,7 +42,23 @@
     }
     input { width: 100%; margin: 0.25rem 0 1rem; color: inherit; border-color: #8b998f; }
     button { color: #fff; background: #1d6346; cursor: pointer; }
-    button:disabled { opacity: 0.65; cursor: wait; }
+    button:disabled { opacity: 0.65; cursor: not-allowed; }
+    button[aria-pressed="false"], .secondary { color: #18211c; background: #fff; }
+    #tabs { margin-top: 1rem; gap: 0.5rem; }
+    #tabs + article, #paths { margin-top: 0.5rem; }
+    .proposal {
+      margin: 1rem 0;
+      padding: 1rem;
+      border: 1px solid #d5dcd6;
+      border-radius: 0.5rem;
+      overflow-wrap: anywhere;
+    }
+    .proposal pre { padding: 0.5rem; white-space: pre-wrap; margin: 0.5rem 0; }
+    .before { background: #fbeae4; }
+    .after, #copy-status { background: #e3f1e9; }
+    #copy-confirm, #copy-status { padding: 1rem; border-radius: 0.5rem; }
+    #copy-confirm { background: #fbeae4; }
+    #copy-status, #copy-name { overflow-wrap: anywhere; }
     :focus-visible { outline: 3px solid #1d6346; outline-offset: 3px; }
     aside { position: sticky; top: 1rem; color: #f4f6f3; background: #18211c; }
     aside p { margin-bottom: 0; }
@@ -58,7 +74,7 @@
     }
     li span { margin-inline-start: auto; text-align: right; }
     li:hover, li:focus { background: #f4f6f3; }
-    .missing, #error { color: #9a3412; }
+    .missing, #error, #paths-error { color: #9a3412; }
     .unchecked { color: #7a5200; }
     @media (max-width: 720px) {
       main { grid-template-columns: minmax(0, 1fr); }
@@ -88,6 +104,10 @@
           <p id="error" role="alert"></p>
         </div>
       </form>
+      <div id="tabs" class="actions" role="group" aria-label="Résultats" hidden>
+        <button type="button" data-help="reportTab" aria-pressed="true" aria-controls="report">Bilan</button>
+        <button type="button" data-help="pathsTab" aria-pressed="false" aria-controls="paths">Chemins</button>
+      </div>
       <article id="report" hidden>
         <h2>Ce qui manque pour reprendre ce notebook</h2>
         <p id="summary" aria-live="polite"></p>
@@ -96,6 +116,21 @@
         <section id="writes" hidden><h3>Fichiers écrits</h3><ul></ul></section>
         <section id="checks" hidden><h3>Accès à confirmer</h3><ul></ul></section>
         <section id="imports" hidden><h3>Imports à vérifier</h3><ul></ul></section>
+      </article>
+      <article id="paths" hidden>
+        <h2>Chemins propres à une machine</h2>
+        <div id="proposals"></div>
+        <div class="actions">
+          <button id="write-copy" type="button" data-help="writeCopy" disabled>Écrire la copie</button>
+          <code id="copy-name"></code>
+        </div>
+        <p id="paths-error" role="alert"></p>
+        <div id="copy-confirm" class="actions" hidden>
+          <p>La copie existe déjà. L'écraser ?</p>
+          <button id="overwrite-copy" type="button" data-help="overwriteCopy">Écraser</button>
+          <button id="cancel-copy" type="button" class="secondary">Annuler</button>
+        </div>
+        <section id="copy-status" role="status" hidden></section>
       </article>
     </div>
     <aside>
