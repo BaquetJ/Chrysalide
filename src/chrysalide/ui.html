@@ -25,7 +25,7 @@
       align-items: start;
       gap: 1rem;
     }
-    form, article, aside {
+    form, article, aside, #report-detail > section {
       padding: 1.25rem;
       border: 1px solid #d5dcd6;
       border-radius: 0.5rem;
@@ -63,8 +63,13 @@
     #copy-confirm { background: #fbeae4; }
     #copy-status, #copy-name { overflow-wrap: anywhere; }
     :focus-visible { outline: 3px solid #1d6346; outline-offset: 3px; }
-    aside { position: sticky; top: 1rem; color: #f4f6f3; background: #18211c; }
+    .sidebar { position: sticky; top: 1rem; }
+    aside { color: #f4f6f3; background: #18211c; }
     aside p { margin-bottom: 0; }
+    #report-total, #report-count { font-weight: 600; }
+    #report-progress { width: 100%; accent-color: #1d6346; }
+    #report-detail > section { margin-top: 1rem; overflow-wrap: anywhere; }
+    #report-detail h3 + p { margin-top: 0.25rem; }
     section { margin-top: 1.25rem; }
     ul { padding: 0; margin: 0.5rem 0 0; list-style: none; }
     li {
@@ -77,13 +82,34 @@
     }
     li span { margin-inline-start: auto; text-align: right; }
     li:hover, li:focus { background: #f4f6f3; }
+    #report li > button {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem 1rem;
+      width: 100%;
+      height: auto;
+      min-height: 44px;
+      border-color: #8b998f;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    #report li > button[aria-pressed="true"] {
+      color: inherit;
+      background: #e3f1e9;
+      border-color: #1d6346;
+      box-shadow: inset 0 0 0 1px #1d6346;
+    }
+    #report .report-name { margin-inline-start: 0; text-align: left; }
+    #report .report-name small { display: block; }
     .missing, #error, #paths-error { color: #9a3412; }
-    .proposal .found { color: #1d6346; }
     .unchecked { color: #7a5200; }
+    .proposal .found, #report li > button.found { color: #1d6346; }
+    #report li > button.found > span { color: inherit; }
     @media (max-width: 720px) {
       main { grid-template-columns: minmax(0, 1fr); }
       body { padding: 1rem; }
-      aside { position: static; }
+      .sidebar { position: static; }
     }
   </style>
 </head>
@@ -113,13 +139,18 @@
         <button type="button" data-help="pathsTab" aria-pressed="false" aria-controls="paths">Fichiers à retrouver</button>
       </div>
       <article id="report" hidden>
-        <h2>Ce qui manque pour reprendre ce notebook</h2>
+        <h2>Points à régler avant de reprendre le notebook</h2>
+        <p id="report-total" aria-live="polite"></p>
         <p id="summary" aria-live="polite"></p>
+        <p id="report-start" hidden>Commencez par le premier point de la liste. Cliquez dessus pour savoir quoi faire.</p>
         <p id="limits" hidden></p>
-        <section id="reads" hidden><h3>Fichiers lus</h3><ul></ul></section>
-        <section id="writes" hidden><h3>Fichiers écrits</h3><ul></ul></section>
-        <section id="checks" hidden><h3>Accès à confirmer</h3><ul></ul></section>
+        <section id="reads" hidden><h3>Fichiers que le notebook lit</h3><ul></ul></section>
+        <section id="writes" hidden><h3>Fichiers que le notebook écrit</h3><ul></ul></section>
+        <section id="checks" hidden><h3>À vérifier dans le code</h3><ul></ul></section>
         <section id="imports" hidden><h3>Imports à vérifier</h3><ul></ul></section>
+        <p id="report-count" aria-live="polite" hidden></p>
+        <progress id="report-progress" aria-label="Points réglés" value="0" hidden></progress>
+        <p>Vos marques restent tant que la page est ouverte.</p>
       </article>
       <article id="paths" hidden>
         <h2>Fichiers rangés sur l'ordinateur de l'auteur</h2>
@@ -139,10 +170,27 @@
         <section id="copy-status" role="status" hidden></section>
       </article>
     </div>
-    <aside>
-      <h2>Aide</h2>
-      <p id="help" aria-live="polite"></p>
-    </aside>
+    <div class="sidebar">
+      <aside>
+        <h2>Aide</h2>
+        <p id="help" aria-live="polite"></p>
+      </aside>
+      <div id="report-detail" aria-live="polite">
+        <section aria-labelledby="report-detail-title" hidden>
+          <h2 id="report-detail-title">Détail</h2>
+          <p><code id="report-expression"></code></p>
+          <p id="report-type"></p>
+          <h3>Pourquoi</h3>
+          <p id="report-why"></p>
+          <h3>Que faire</h3>
+          <p id="report-action"></p>
+          <div class="actions">
+            <button type="button" data-mark="Réglé" data-help="resolved" aria-pressed="false">C'est réglé</button>
+            <button type="button" data-mark="Pas un problème" data-help="notProblem" aria-pressed="false">Pas un problème</button>
+          </div>
+        </section>
+      </div>
+    </div>
   </main>
 </body>
 </html>

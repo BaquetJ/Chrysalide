@@ -71,7 +71,32 @@ Si un notebook est fourni, la page l'analyse dès l'ouverture. Sans dossier de
 projet, elle utilise celui du notebook. Le notebook n'est ni exécuté ni modifié.
 
 « Analyser » met à jour les onglets « Bilan » et « Fichiers à retrouver ».
-Chaque carte compare l'emplacement « Chez l'auteur » et « Chez vous ».
+
+Sous le titre du « Bilan », « N points à régler » précède le résumé des fichiers
+introuvables et des imports à vérifier. S'il n'y a aucun point, le bilan
+indique « Rien à régler : tout ce que Chrysalide sait vérifier est en ordre. »
+Sinon, il invite à commencer par le premier point de la liste et à cliquer
+dessus pour savoir quoi faire.
+
+Les sections sont « Fichiers que le notebook lit », « Fichiers que le notebook
+écrit », « À vérifier dans le code » et « Imports à vérifier ».
+Les points à régler sont les fichiers introuvables, les chemins non
+vérifiés, les accès à confirmer, les emplacements impossibles à vérifier, les
+adresses distantes, les fichiers à écrire qui existent déjà et les imports à
+vérifier. Une consigne courte est visible sous le nom de chaque point, sans
+cliquer. Les autres lignes indiquent « Rien à faire ».
+
+Cliquez sur un point ou appuyez sur Entrée quand il a le focus : la fiche
+« Détail », sous l'aide, indique « Pourquoi » et « Que faire ». En bas de la
+fiche, « C'est réglé » et « Pas un problème » font passer la ligne en vert
+avec la marque « Réglé » ou « Pas un problème ». Cliquez de nouveau sur le
+bouton actif pour retirer la marque. Sous la dernière section, le compteur
+« Réglés : X sur N » et sa barre de progression tiennent compte des deux
+marques. « Vos marques restent tant que la page est ouverte. » Elles sont gardées en
+mémoire, jamais envoyées au serveur, et une nouvelle analyse les efface.
+
+Dans « Fichiers à retrouver », chaque carte compare l'emplacement
+« Chez l'auteur » et « Chez vous ».
 Utilisez l'emplacement trouvé s'il désigne le bon fichier, indiquez un autre
 emplacement dans votre projet ou choisissez « Laisser tel quel ». Si le fichier
 est introuvable, demandez-le à l'auteur et ajoutez-le à votre projet avant

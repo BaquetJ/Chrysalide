@@ -1,21 +1,62 @@
 "use strict";
 
+const pointDetails = {
+  missingRead: {
+    type: "Fichier introuvable",
+    hint: "Indiquez son emplacement ou demandez-le à l'auteur.",
+    why: "Le code ouvre ce fichier, mais il n'est pas à cet endroit sur votre ordinateur.",
+    action: "S'il est rangé ailleurs dans votre projet, indiquez son emplacement dans l'onglet « Fichiers à retrouver ». Sinon, demandez-le à l'auteur.",
+  },
+  unchecked: {
+    type: "Chemin non vérifié",
+    hint: "Lisez la cellule pour savoir quel fichier est ouvert.",
+    why: "Une partie de ce chemin n'est connue qu'en exécutant le notebook. Chrysalide ne devine pas.",
+    action: "Lisez la cellule pour savoir quel fichier est ouvert, puis vérifiez qu'il existe.",
+  },
+  confirm: {
+    type: "Accès à confirmer",
+    hint: "Lisez la cellule pour savoir ce que fait cette ligne.",
+    why: "Chrysalide ne sait pas si ce code lit ou écrit un fichier.",
+    action: "Lisez la cellule et vérifiez ce que fait cette ligne.",
+  },
+  inaccessible: {
+    type: "Emplacement impossible à vérifier",
+    hint: "Vérifiez le chemin et vos droits d'accès.",
+    why: "Chrysalide n'a pas pu consulter cet emplacement.",
+    action: "Vérifiez le chemin et vos droits d'accès.",
+  },
+  remote: {
+    type: "Adresse distante",
+    hint: "Vérifiez que vous avez accès à cette adresse.",
+    why: "Chrysalide ne se connecte jamais à Internet : il ne sait pas si cette adresse répond.",
+    action: "Ouvrez-la dans votre navigateur et vérifiez que vous y avez accès.",
+  },
+  overwrite: {
+    type: "Fichier à écrire qui existe déjà",
+    hint: "Sauvegardez-le si vous voulez garder la version actuelle.",
+    why: "Le notebook écrira dans ce fichier, qui existe déjà.",
+    action: "Faites une sauvegarde si vous voulez garder la version actuelle.",
+  },
+  import: {
+    type: "Import à vérifier",
+    hint: "Installez-le, puis vérifiez qu'il s'importe.",
+    why: "Ce module ne vient ni de Python, ni du projet. Il faut peut-être l'installer.",
+  },
+};
+
 const help = {
   default: "Passez la souris sur un champ, un bouton ou un résultat, ou cliquez dedans : son explication s'affiche ici.",
   notebook: "L'emplacement du fichier à analyser. Chrysalide le lit, mais ne l'exécute pas et ne le modifie jamais. Dans l'Explorateur Windows : clic droit, « Copier en tant que chemin ».",
   project: "Le dossier depuis lequel le notebook est normalement lancé. Les fichiers de données sont cherchés à partir de là. Laissez vide si c'est le dossier du notebook.",
   analyze: "Lit le notebook et affiche ce qui manque. Aucun code n'est exécuté.",
   missing: "Le code essaie d'ouvrir ce fichier, mais il n'est pas à l'endroit indiqué.",
-  unchecked: "Une partie de ce chemin est inconnue tant qu'on n'exécute pas le notebook. Chrysalide ne devine pas : à vous de vérifier.",
+  absent: "La cellule vérifie si ce fichier existe. Il n'a pas été trouvé à l'emplacement indiqué.",
   present: "Le fichier a été trouvé à l'emplacement vérifié.",
-  remote: "Chrysalide ne contacte pas cette adresse. Vérifiez que vous y avez accès.",
-  inaccessible: "Chrysalide n'a pas pu vérifier l'emplacement. Vérifiez le chemin et vos droits d'accès.",
   produced: "Une cellule précédente écrit ce fichier. Chrysalide ne l'a pas créé.",
   create: "Le code prévoit d'écrire ce fichier, qui est absent pour l'instant.",
-  overwrite: "Le fichier existe déjà. Vérifiez si le code peut l'écraser.",
-  confirm: "Le rôle de cet accès n'est pas certain. Vérifiez ce que fait le code.",
-  import: "Vérifiez que ce module est disponible dans votre environnement Python.",
-  reportTab: "Affiche les fichiers et les imports à vérifier.",
+  reportTab: "Affiche les points à régler. Choisissez un point pour voir son détail et le marquer.",
+  resolved: "Marque le point comme réglé. Cliquez de nouveau pour retirer la marque.",
+  notProblem: "Indique que ce point n'est pas un problème. Cliquez de nouveau pour retirer la marque.",
   pathsTab: "Montre les fichiers que le notebook désigne par leur emplacement chez l'auteur.",
   fileLocation: "Comparez l'emplacement chez l'auteur et celui dans votre projet.",
   useLocation: "Utilise cet emplacement dans la copie corrigée. Vérifiez que c'est le bon fichier.",
@@ -30,7 +71,7 @@ const helpPanel = document.querySelector("#help");
 
 function showHelp(element) {
   const key = element?.closest("[data-help]")?.dataset.help ?? "default";
-  const text = help[key];
+  const text = pointDetails[key]?.why ?? help[key];
   if (helpPanel.textContent !== text) helpPanel.textContent = text;
 }
 
@@ -48,6 +89,12 @@ const project = document.querySelector("#project-dir");
 const button = form.querySelector("button");
 const error = document.querySelector("#error");
 const report = document.querySelector("#report");
+const reportTotal = document.querySelector("#report-total");
+const reportStart = document.querySelector("#report-start");
+const reportProgress = document.querySelector("#report-progress");
+const reportCount = document.querySelector("#report-count");
+const reportDetail = document.querySelector("#report-detail > section");
+const markButtons = reportDetail.querySelectorAll("button");
 const paths = document.querySelector("#paths");
 const tabs = document.querySelector("#tabs");
 const writeButton = document.querySelector("#write-copy");
@@ -58,6 +105,8 @@ const cancelButton = document.querySelector("#cancel-copy");
 const pathsError = document.querySelector("#paths-error");
 const copyStatus = document.querySelector("#copy-status");
 const decisions = new Map();
+const points = [];
+let selectedPoint = null;
 let analysis = null;
 let selectedTab = "report";
 let busy = false;
@@ -66,22 +115,23 @@ notebook.value = fragment.get("notebook") ?? "";
 project.value = fragment.get("project_dir") ?? "";
 
 function fileState(reference) {
-  const writing = reference.operation === "écriture";
-  if (reference.remote) return ["Adresse distante", "remote"];
-  switch (reference.availability) {
+  const { operation, availability } = reference;
+  if (reference.remote) return ["remote"];
+  if (availability === "chemin dynamique, non vérifié") return ["unchecked"];
+  if (availability === "impossible à vérifier") return ["inaccessible"];
+  if (operation === "accès") return ["confirm"];
+  switch (availability) {
     case "absent à l'emplacement vérifié":
-      return writing ? ["Sera créé", "create"] : ["Absent", "missing", "missing"];
+      if (operation === "lecture") return ["missingRead"];
+      if (operation === "écriture") return ["create", "À créer"];
+      return ["absent", "Absent"];
     case "présent à l'emplacement vérifié":
-      return writing ? ["Existe déjà", "overwrite"] : ["Présent", "present"];
-    case "chemin dynamique, non vérifié":
-      return ["Non vérifié", "unchecked", "unchecked"];
-    case "impossible à vérifier":
-      return ["Impossible à vérifier", "inaccessible"];
+      return operation === "écriture" ? ["overwrite"] : ["present", "Présent"];
     default:
-      if (reference.availability.startsWith("produit par la cellule ")) {
-        return ["P" + reference.availability.slice(1), "produced"];
+      if (typeof availability === "string" && availability.startsWith("produit par la cellule ")) {
+        return ["produced", "P" + availability.slice(1)];
       }
-      return ["À vérifier", "confirm", "unchecked"];
+      return ["confirm"];
   }
 }
 
@@ -98,6 +148,70 @@ function resultRow(expression, label, helpKey, color = "") {
   return row;
 }
 
+function reportRow(expression, key, cell, state) {
+  const detail = pointDetails[key];
+  const label = (cell === null ? "" : `Cellule ${cell} · `) + (detail?.type ?? state);
+  const color = key === "missingRead" ? "missing" : detail ? "unchecked" : "";
+  const row = resultRow(expression, detail ? label : `${label} · Rien à faire`, key, color);
+  if (!detail) return row;
+
+  const choice = document.createElement("button");
+  choice.type = "button";
+  choice.setAttribute("aria-pressed", "false");
+  choice.setAttribute("aria-controls", "report-detail");
+  const status = row.lastElementChild;
+  const name = textElement("span", "", "report-name");
+  name.append(row.firstElementChild, textElement("small", detail.hint));
+  choice.append(name, status);
+  row.removeAttribute("tabindex");
+  row.append(choice);
+  const point = { expression, key, label, choice, status, mark: "" };
+  points.push(point);
+  choice.addEventListener("click", () => selectPoint(point));
+  return row;
+}
+
+function selectPoint(point) {
+  selectedPoint?.choice.setAttribute("aria-pressed", "false");
+  selectedPoint = point;
+  point.choice.setAttribute("aria-pressed", "true");
+  reportDetail.hidden = false;
+  const { why, action } = pointDetails[point.key];
+  document.querySelector("#report-expression").textContent = point.expression;
+  document.querySelector("#report-type").textContent = point.label;
+  document.querySelector("#report-why").textContent = why;
+  document.querySelector("#report-action").textContent = action
+    ?? `Installez-le, puis vérifiez que « import ${point.expression} » fonctionne.`;
+  updateMarkButtons();
+}
+
+function updateMarkButtons() {
+  for (const control of markButtons) {
+    control.setAttribute("aria-pressed", String(control.dataset.mark === selectedPoint.mark));
+  }
+}
+
+function updateReportProgress() {
+  const total = points.length;
+  const marked = points.filter((point) => point.mark).length;
+  reportCount.textContent = `Réglés : ${marked} sur ${total}`;
+  reportCount.hidden = reportProgress.hidden = total === 0;
+  reportProgress.max = total || 1;
+  reportProgress.value = marked;
+}
+
+for (const control of markButtons) {
+  control.addEventListener("click", () => {
+    const mark = control.dataset.mark;
+    const point = selectedPoint;
+    point.mark = point.mark === mark ? "" : mark;
+    point.status.textContent = point.mark ? `${point.label} · ${point.mark}` : point.label;
+    point.choice.classList.toggle("found", Boolean(point.mark));
+    updateMarkButtons();
+    updateReportProgress();
+  });
+}
+
 function showGroup(group, rows) {
   const section = document.getElementById(group);
   const list = section.querySelector("ul");
@@ -110,24 +224,29 @@ function showReport(data) {
   const groups = { reads: [], writes: [], checks: [] };
   let missing = 0;
   for (const reference of data.file_references) {
-    const [state, key, color] = fileState(reference);
+    const [key, state] = fileState(reference);
     let group = "checks";
     if (key !== "unchecked" && reference.operation === "lecture") group = "reads";
     if (key !== "unchecked" && reference.operation === "écriture") group = "writes";
-    if (group === "reads" && key === "missing") missing++;
-    const label = `Cellule ${reference.cell_number} · ${state}`;
-    groups[group].push(resultRow(reference.expression, label, key, color));
+    if (key === "missingRead") missing++;
+    groups[group].push(reportRow(reference.expression, key, reference.cell_number, state));
   }
   for (const [group, rows] of Object.entries(groups)) showGroup(group, rows);
   showGroup("imports", data.other_modules.map(
-    (module) => resultRow(module, "À vérifier", "import", "unchecked"),
+    (module) => reportRow(module, "import", null),
   ));
 
+  const total = points.length;
+  reportTotal.textContent = total === 0
+    ? "Rien à régler : tout ce que Chrysalide sait vérifier est en ordre."
+    : `${total} point${total > 1 ? "s" : ""} à régler`;
+  reportStart.hidden = total === 0;
   const imports = data.other_modules.length;
-  const fileText = missing === 1 ? "1 fichier lu absent" : `${missing} fichiers lus absents`;
-  const importText = imports === 1 ? "1 import à vérifier" : `${imports} imports à vérifier`;
+  const fileText = missing > 1 ? `${missing} fichiers introuvables` : `${missing} fichier introuvable`;
+  const importText = `${imports} import${imports > 1 ? "s" : ""} à vérifier`;
   document.querySelector("#summary").textContent =
     `${fileText}, ${importText}. Le notebook n'a pas été exécuté.`;
+  updateReportProgress();
   showLimits(data.unanalyzed_code_cells, data.ignored_ipython_lines);
 }
 
@@ -158,6 +277,7 @@ function textElement(tag, text, style = "") {
 function showTab() {
   tabs.hidden = !analysis;
   report.hidden = !analysis || selectedTab !== "report";
+  reportDetail.hidden = report.hidden || !selectedPoint;
   paths.hidden = !analysis || selectedTab !== "paths";
   for (const tab of tabs.querySelectorAll("button")) {
     tab.setAttribute("aria-pressed", String(tab.getAttribute("aria-controls") === selectedTab));
@@ -365,6 +485,8 @@ async function post(route, payload) {
 function clearAnalysis() {
   analysis = null;
   decisions.clear();
+  points.length = 0;
+  selectedPoint = null;
   confirmation.hidden = copyStatus.hidden = true;
   pathsError.textContent = "";
   showTab();
