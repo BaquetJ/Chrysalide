@@ -1,6 +1,7 @@
 """Sert le bilan d'inspection dans un navigateur, sur la boucle locale.
 
-Le serveur ne lance pas le code du notebook et n'écrit qu'une copie sur demande.
+Le serveur ne lance pas le notebook et n'écrit qu'une copie ou requirements.txt sur demande.
+La résolution par LLM est facultative et ne reçoit que les noms des modules.
 Le contrôle de l'hôte et le jeton protègent l'analyse et l'écriture depuis le navigateur.
 """
 
@@ -18,9 +19,11 @@ from importlib.resources import files
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from unicodedata import category
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from chrysalide.cells import parse_cell
+from chrysalide.deps import resolve_packages, unique_packages
+from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient, llm_environ
 from chrysalide.notebook import (
     REMOTE_FILE_AVAILABILITY,
     NotebookFormatError,
@@ -28,6 +31,7 @@ from chrysalide.notebook import (
     inspect_notebook,
     missing_inputs,
 )
+from chrysalide.packages import is_valid_package_name
 from chrysalide.paths import (
     PathProposal,
     apply_proposals,
@@ -46,11 +50,15 @@ _ASSETS = {
     "/": ("ui.html", "text/html; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
 }
-_POST_ROUTES = {"/api/inspect", "/api/paths/propose", "/api/paths/write", "/api/paths/check"}
+_POST_ROUTES = {
+    "/api/inspect", "/api/paths/propose", "/api/paths/write", "/api/paths/check",
+    "/api/deps/propose", "/api/deps/write",
+}
 _CHANGED = "Le notebook a changé depuis l'analyse. Relancez l'analyse."
+_REQUIREMENTS = "requirements.txt"
 
 
-class _PathsConflict(Exception):
+class _UiConflict(Exception):
     """Signale un conflit d'écriture ou une analyse périmée."""
 
     def __init__(self, message: str, *, exists: bool = False) -> None:
@@ -158,16 +166,19 @@ def _apply_choices(
     return len(ids), len(edits)
 
 
-def _save_copy(original: Path, output: Path, content: str, overwrite: bool) -> None:
-    """Refuse l'original et remplace la copie sans suivre un éventuel lien."""
+def _save_output(
+    original: Path, output: Path, content: str, overwrite: bool, *, label: str,
+) -> None:
+    """Refuse l'original et remplace la sortie sans suivre un éventuel lien."""
     temporary = None
+    subject = label[0].upper() + label[1:]
     try:
         try:
             same_file = output.samefile(original)
         except FileNotFoundError:
             same_file = False
         if same_file:
-            raise NotebookFormatError("La copie désigne le notebook d'origine, qui n'est jamais modifié.")
+            raise NotebookFormatError(f"{subject} désigne le notebook d'origine, qui n'est jamais modifié.")
         if not overwrite:
             with output.open("x", encoding="utf-8") as stream:
                 stream.write(content)
@@ -180,9 +191,9 @@ def _save_copy(original: Path, output: Path, content: str, overwrite: bool) -> N
             stream.write(content)
         temporary.replace(output)
     except FileExistsError as error:
-        raise _PathsConflict("La copie existe déjà.", exists=True) from error
+        raise _UiConflict(f"{subject} existe déjà.", exists=True) from error
     except OSError as error:
-        raise NotebookFormatError(f"Impossible d'écrire la copie du notebook : {error}") from error
+        raise NotebookFormatError(f"Impossible d'écrire {label} : {error}") from error
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -215,11 +226,11 @@ def _paths_response(payload: dict, notebook: Path, project_dir: str | None, *, w
         if not isinstance(payload.get("sha256"), str) or not isinstance(overwrite, bool):
             raise NotebookFormatError("L'empreinte ou le choix d'écrasement est invalide.")
         if payload["sha256"] != digest:
-            raise _PathsConflict(_CHANGED)
+            raise _UiConflict(_CHANGED)
     summary = inspect_notebook(notebook, project_dir=project_dir)
     # L'inspecteur relit le fichier : ne pas utiliser son bilan si le contenu a changé.
     if notebook.read_bytes() != content:
-        raise _PathsConflict(_CHANGED)
+        raise _UiConflict(_CHANGED)
     document = json.loads(content.decode("utf-8"))
     cells = document["cells"]
     proposals = notebook_proposals(cells, summary.project_dir)
@@ -236,8 +247,77 @@ def _paths_response(payload: dict, notebook: Path, project_dir: str | None, *, w
             ],
         }
     accepted, edited = _apply_choices(payload, cells, proposals)
-    _save_copy(notebook, output, copy_content(document), overwrite)
+    _save_output(notebook, output, copy_content(document), overwrite, label="la copie")
     return _copy_report(summary, output, accepted, edited)
+
+
+def _redact_llm_text(text: str, key: str | None, url: str | None) -> str:
+    for value in (url, key):
+        if value:
+            text = text.replace(value, "[masqué]")
+    return text
+
+
+def _deps_proposals(payload: dict, notebook: str, project_dir: str | None) -> dict:
+    """Prépare les propositions et ne communique au navigateur aucune donnée secrète."""
+    use_llm = payload.get("use_llm")
+    if not isinstance(use_llm, bool):
+        raise NotebookFormatError("Le choix d'utiliser le LLM doit être un booléen.")
+    summary = inspect_notebook(notebook, project_dir=project_dir)
+    environ = llm_environ()
+    key = environ.get("CHRYSALIDE_LLM_API_KEY")
+    url = environ.get("CHRYSALIDE_LLM_URL")
+    try:
+        config = LlmConfig.from_env(environ)
+        host = urlsplit(config.url).hostname if config is not None else None
+    except LlmError as error:
+        raise NotebookFormatError(_redact_llm_text(str(error), key, url)) from None
+    except ValueError:
+        raise NotebookFormatError("L'adresse du LLM est invalide.") from None
+    client = None
+    if use_llm:
+        if config is None:
+            raise NotebookFormatError("Le LLM n'est pas configuré.")
+        client = OpenAiCompatibleClient(config)
+    proposals, warnings = resolve_packages(summary.other_modules, client)
+    entries = []
+    for identifier, proposal in enumerate(proposals):
+        entry = {field: _redact_llm_text(text, key, url) for field, text in asdict(proposal).items()}
+        if entry["package"] != proposal.package:
+            entry.update(package="", origin="aucun paquet")
+        entries.append({"id": identifier, **entry})
+    result = {
+        "llm": {
+            "configured": config is not None,
+            "model": _redact_llm_text(config.model, key, url) if config is not None else None,
+            "host": _redact_llm_text(host, key, url) if host is not None else None,
+        },
+        "proposals": entries,
+        "requirements_name": _REQUIREMENTS,
+    }
+    if use_llm:
+        result["warnings"] = [_redact_llm_text(warning, key, url) for warning in warnings]
+    return result
+
+
+def _write_deps(payload: dict, notebook: str, project_dir: str | None) -> dict:
+    packages = payload.get("packages")
+    overwrite = payload.get("overwrite")
+    if not isinstance(packages, list) or not 1 <= len(packages) <= 200:
+        raise NotebookFormatError("Choisissez entre 1 et 200 paquets.")
+    if not isinstance(overwrite, bool):
+        raise NotebookFormatError("Le choix de remplacer le fichier doit être un booléen.")
+    for name in packages:
+        if not isinstance(name, str) or len(name) > 100 or not is_valid_package_name(name):
+            raise NotebookFormatError(f"Nom de paquet invalide : {name}")
+    names = unique_packages(packages)
+    summary = inspect_notebook(notebook, project_dir=project_dir)
+    output = summary.project_dir / _REQUIREMENTS
+    _save_output(
+        summary.path, output, "".join(f"{name}\n" for name in names), overwrite,
+        label="le fichier requirements.txt",
+    )
+    return {"path": str(output), "count": len(names)}
 
 
 def _summary_json(summary: NotebookSummary) -> bytes:
@@ -381,14 +461,18 @@ class _UiHandler(BaseHTTPRequestHandler):
                 response = json.dumps(
                     _check_path(payload.get("path"), Path(notebook), project_dir)
                 ).encode("utf-8")
+            elif self.path == "/api/deps/propose":
+                response = json.dumps(_deps_proposals(payload, notebook, project_dir)).encode("utf-8")
+            elif self.path == "/api/deps/write":
+                response = json.dumps(_write_deps(payload, notebook, project_dir)).encode("utf-8")
             else:
                 data = _paths_response(
                     payload, Path(notebook), project_dir, write=self.path == "/api/paths/write",
                 )
                 response = json.dumps(data).encode("utf-8")
-        except _PathsConflict as error:
+        except _UiConflict as error:
             self._error(409, str(error), exists=error.exists)
-        except NotebookFormatError as error:
+        except (NotebookFormatError, LlmError) as error:
             self._error(400, str(error))
         except FileNotFoundError as error:
             self._error(

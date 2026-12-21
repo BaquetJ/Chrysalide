@@ -70,7 +70,7 @@ python -m chrysalide ui mon-projet\notebooks\analyse.ipynb --project-dir mon-pro
 Si un notebook est fourni, la page l'analyse dès l'ouverture. Sans dossier de
 projet, elle utilise celui du notebook. Le notebook n'est ni exécuté ni modifié.
 
-« Analyser » met à jour les onglets « Bilan » et « Fichiers à retrouver ».
+« Analyser » met à jour les onglets « Bilan », « Dépendances » et « Fichiers à retrouver ».
 
 Sous le titre du « Bilan », « N points à régler » précède le résumé des fichiers
 introuvables et des imports à vérifier. S'il n'y a aucun point, le bilan
@@ -94,6 +94,27 @@ bouton actif pour retirer la marque. Sous la dernière section, le compteur
 « Réglés : X sur N » et sa barre de progression tiennent compte des deux
 marques. « Vos marques restent tant que la page est ouverte. » Elles sont gardées en
 mémoire, jamais envoyées au serveur, et une nouvelle analyse les efface.
+
+Dans « Dépendances », « Paquets à installer » présente une carte pour chaque
+module qui ne vient ni de Python ni du projet. La carte indique le paquet et
+sa provenance : correspondance connue, hypothèse (même nom que le module),
+proposition du LLM à vérifier ou aucun paquet proposé. Rien n'est choisi par
+défaut. Utilisez « Ajouter », « Indiquer un autre paquet » pour saisir le
+« Nom du paquet », ou « Ne pas ajouter ».
+
+L'analyse utilise la table connue et des hypothèses, sans appeler le LLM.
+Si un LLM est [configuré](llm.md), son modèle et son hôte s'affichent. Pour
+les hypothèses, « Demander au LLM pour N modules » lance la recherche
+uniquement sur clic. La page liste les noms envoyés : jamais le code du
+notebook. Les choix déjà faits pour les correspondances connues restent
+sélectionnés. S'il y a des avertissements, une phrase sous les cartes signale
+que le LLM n'a pas répondu pour tous les modules. Les messages bruts sont
+accessibles dans « Détails de la réponse du LLM », replié par défaut.
+
+Le pied indique combien de paquets seront écrits. « Créer requirements.txt »
+écrit les noms choisis, sans doublons, dans le dossier du projet. Si le
+fichier existe déjà, son remplacement demande confirmation. Rien n'est
+installé : après l'écriture, la page indique `pip install -r requirements.txt`.
 
 Dans « Fichiers à retrouver », chaque carte compare l'emplacement
 « Chez l'auteur » et « Chez vous ».

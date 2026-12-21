@@ -12,6 +12,7 @@ import pytest
 
 from chrysalide import cli, paths, ui
 from chrysalide.cli import main
+from chrysalide.llm import LlmConfig, LlmError
 
 
 @pytest.fixture
@@ -80,6 +81,150 @@ def _post(
     headers = {"Content-Type": "application/json", "X-Chrysalide-Token": "jeton-de-test"}
     headers.update(overrides)
     return _request(server, "POST", "/api/inspect", body, headers)
+
+
+def _post_deps(
+    server: ui._UiServer, action: str, notebook: Path, **kwargs: object,
+) -> tuple[int, dict]:
+    payload = json.dumps({"notebook": str(notebook), **kwargs}).encode()
+    status, body = _request(
+        server, "POST", f"/api/deps/{action}", payload,
+        {"Content-Type": "application/json", "X-Chrysalide-Token": "jeton-de-test"},
+    )
+    return status, json.loads(body)
+
+
+def test_propose_sans_creer_de_client(
+    server: ui._UiServer, notebook: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ui, "llm_environ", lambda: {
+        "CHRYSALIDE_LLM_URL": "https://llm.invalid/v1",
+        "CHRYSALIDE_LLM_MODEL": "faux",
+    })
+    monkeypatch.setattr(ui, "OpenAiCompatibleClient", lambda _: pytest.fail("Client créé"))
+    status, data = _post_deps(server, "propose", notebook, use_llm=False)
+    assert status == 200
+    assert data["llm"] == {"configured": True, "model": "faux", "host": "llm.invalid"}
+    assert "warnings" not in data
+    assert data["requirements_name"] == "requirements.txt"
+    assert any(p["package"] == "pandas" and p["origin"] == "nom identique" for p in data["proposals"])
+
+
+def test_demande_au_llm_exige_une_configuration(
+    server: ui._UiServer, notebook: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ui, "llm_environ", dict)
+    assert _post_deps(server, "propose", notebook, use_llm=True) == (
+        400, {"error": "Le LLM n'est pas configuré."},
+    )
+
+
+def test_llm_ne_recoit_que_les_modules_hors_table(
+    server: ui._UiServer, notebook: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url, key = "https://llm.invalid/v1", "cle-factice-pour-les-tests"
+    monkeypatch.setattr(ui, "llm_environ", lambda: {
+        "CHRYSALIDE_LLM_URL": url, "CHRYSALIDE_LLM_MODEL": "faux", "CHRYSALIDE_LLM_API_KEY": key,
+    })
+    notebook.write_text(json.dumps({"nbformat": 4, "cells": [{
+        "cell_type": "code", "source": "import yaml\nimport pandas\n# CODE_PRIVE\n",
+    }]}), encoding="utf-8")
+    prompts = []
+
+    class FauxClient:
+        def __init__(self, config: LlmConfig) -> None:
+            assert config.api_key == key
+
+        def complete(self, prompt: str) -> str:
+            prompts.append(prompt)
+            return json.dumps([{
+                "module": "pandas", "package": "pandas", "justification": f"Justification {key} {url}",
+            }])
+
+    monkeypatch.setattr(ui, "OpenAiCompatibleClient", FauxClient)
+    status, data = _post_deps(server, "propose", notebook, use_llm=True)
+    assert status == 200
+    (prompt,) = prompts
+    assert json.loads(prompt.split("Modules : ", 1)[1]) == ["pandas"]
+    assert not any(value in prompt for value in ("CODE_PRIVE", str(notebook), key, url, "yaml"))
+    assert [(p["module"], p["origin"]) for p in data["proposals"]] == [
+        ("pandas", "llm"), ("yaml", "table"),
+    ]
+    assert data["warnings"] == []
+    assert key not in json.dumps(data) and url not in json.dumps(data)
+
+
+def test_erreur_de_configuration_sans_afficher_la_cle(
+    server: ui._UiServer, notebook: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = "cle-factice-mal-configuree"
+    monkeypatch.setattr(ui, "llm_environ", lambda: {"CHRYSALIDE_LLM_API_KEY": key})
+
+    def invalid_config(environ: dict[str, str]) -> LlmConfig:
+        raise LlmError(f"Erreur de configuration : {environ['CHRYSALIDE_LLM_API_KEY']}")
+
+    monkeypatch.setattr(ui.LlmConfig, "from_env", staticmethod(invalid_config))
+    assert _post_deps(server, "propose", notebook, use_llm=False) == (
+        400, {"error": "Erreur de configuration : [masqué]"},
+    )
+
+
+def test_ecrit_les_paquets_uniques_et_demande_confirmation_avant_remplacement(
+    server: ui._UiServer, notebook: Path,
+) -> None:
+    project = notebook.parent / "projet"
+    project.mkdir()
+    output = project / "requirements.txt"
+    assert _post_deps(
+        server, "write", notebook, project_dir=str(project),
+        packages=["Pandas.core", "pandas_CORE", "pyyaml"], overwrite=False,
+    ) == (200, {"path": str(output), "count": 2})
+    assert output.read_text(encoding="utf-8") == "Pandas.core\npyyaml\n"
+    status, data = _post_deps(
+        server, "write", notebook, project_dir=str(project), packages=["numpy"], overwrite=False,
+    )
+    assert status == 409 and data["exists"] is True
+    assert output.read_text(encoding="utf-8") == "Pandas.core\npyyaml\n"
+    old = project / "ancien.txt"
+    old.hardlink_to(output)
+    assert _post_deps(
+        server, "write", notebook, project_dir=str(project), packages=["numpy"], overwrite=True,
+    ) == (200, {"path": str(output), "count": 1})
+    assert output.read_text(encoding="utf-8") == "numpy\n"
+    assert old.read_text(encoding="utf-8") == "Pandas.core\npyyaml\n"
+
+
+@pytest.mark.parametrize(("packages", "message"), [
+    ([], "Choisissez entre 1 et 200 paquets."),
+    (["x"] * 201, "Choisissez entre 1 et 200 paquets."),
+    (["x" * 101], "Nom de paquet invalide : " + "x" * 101),
+    (["pandas>=2"], "Nom de paquet invalide : pandas>=2"),
+])
+def test_refuse_les_listes_de_paquets_invalides(
+    server: ui._UiServer, notebook: Path, packages: list[str], message: str,
+) -> None:
+    assert _post_deps(server, "write", notebook, packages=packages, overwrite=False) == (
+        400, {"error": message},
+    )
+    assert not notebook.with_name("requirements.txt").exists()
+
+
+def test_refuse_un_requirements_qui_designe_le_notebook(
+    server: ui._UiServer, notebook: Path,
+) -> None:
+    original = notebook.read_bytes()
+    notebook.with_name("requirements.txt").hardlink_to(notebook)
+    status, data = _post_deps(server, "write", notebook, packages=["numpy"], overwrite=True)
+    assert status == 400
+    assert "désigne le notebook d'origine" in data["error"]
+    assert notebook.read_bytes() == original
+
+
+@pytest.mark.parametrize("action", ["propose", "write"])
+def test_refuse_les_routes_deps_sans_jeton(server: ui._UiServer, action: str) -> None:
+    assert _request(
+        server, "POST", f"/api/deps/{action}", b"{}", {"Content-Type": "application/json"},
+    )[0] == 403
 
 
 def test_inspecte_sans_modifier_le_notebook(server: ui._UiServer, notebook: Path) -> None:

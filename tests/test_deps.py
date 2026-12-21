@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from chrysalide.deps import resolve_packages, root_modules
+from chrysalide.deps import resolve_packages, root_modules, unique_packages
 from chrysalide.llm import LlmError
 
 
@@ -28,6 +28,12 @@ def _entry(module: str, package: str | None) -> dict[str, str | None]:
 
 def test_root_modules_regroupe_et_trie() -> None:
     assert root_modules(["sklearn.ensemble", "PIL.Image", "sklearn.svm"]) == ("PIL", "sklearn")
+
+
+def test_unique_packages_garde_le_premier_nom_et_l_ordre() -> None:
+    assert unique_packages(iter(["Scikit_learn", "numpy", "scikit.-LEARN", "NumPy", "PIL"])) == (
+        "Scikit_learn", "numpy", "PIL",
+    )
 
 
 def test_la_table_ne_declenche_aucun_appel_llm() -> None:

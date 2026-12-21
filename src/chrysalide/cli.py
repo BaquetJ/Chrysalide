@@ -9,13 +9,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from chrysalide.deps import Proposal, resolve_packages
+from chrysalide.deps import Proposal, resolve_packages, unique_packages
 from chrysalide.llm import LlmConfig, LlmError, OpenAiCompatibleClient, llm_environ
 from chrysalide.notebook import (
     REMOTE_FILE_AVAILABILITY,
@@ -264,14 +263,14 @@ def _run_deps(summary: NotebookSummary, output: Path, config: LlmConfig | None) 
     for warning in warnings:
         print(f"Avertissement : {warning}", file=sys.stderr)
 
-    packages: dict[str, str] = {}
+    packages = []
     try:
         for proposal in proposals:
             package = _confirm_package(proposal)
             if package is not None:
-                packages.setdefault(re.sub(r"[-_.]+", "-", package).lower(), package)
+                packages.append(package)
         if packages:
-            _write_requirements(output, tuple(packages.values()))
+            _write_requirements(output, unique_packages(packages))
         else:
             print("Aucun paquet accepté, aucun fichier écrit.")
     except EOFError:

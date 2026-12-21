@@ -40,6 +40,14 @@ def root_modules(modules: Iterable[str]) -> tuple[str, ...]:
     return tuple(sorted({module.split(".", 1)[0] for module in modules}))
 
 
+def unique_packages(names: Iterable[str]) -> tuple[str, ...]:
+    """Dédoublonne les noms normalisés en gardant la première graphie et l'ordre."""
+    packages: dict[str, str] = {}
+    for name in names:
+        packages.setdefault(re.sub(r"[-_.]+", "-", name).lower(), name)
+    return tuple(packages.values())
+
+
 def _prompt(modules: set[str]) -> str:
     return (
         "Associe chaque module Python au nom de son paquet PyPI. "

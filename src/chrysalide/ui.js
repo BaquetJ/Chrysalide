@@ -57,6 +57,14 @@ const help = {
   reportTab: "Affiche les points à régler. Choisissez un point pour voir son détail et le marquer.",
   resolved: "Marque le point comme réglé. Cliquez de nouveau pour retirer la marque.",
   notProblem: "Indique que ce point n'est pas un problème. Cliquez de nouveau pour retirer la marque.",
+  depsTab: "Choisissez les paquets à écrire dans requirements.txt, sans rien installer.",
+  askLlm: "Demande un paquet pour les modules sans correspondance connue, sans envoyer le code.",
+  addPackage: "Ajoute ce nom de paquet à la liste à écrire.",
+  editPackage: "Saisissez un autre nom de paquet à écrire.",
+  skipPackage: "N'écrit aucun paquet pour ce module.",
+  writeDeps: "Écrit les noms choisis dans requirements.txt, sans rien installer.",
+  overwriteDeps: "Remplace requirements.txt par la liste des noms choisis.",
+  cancelDeps: "Garde le fichier existant et revient à vos choix.",
   pathsTab: "Montre les fichiers que le notebook désigne par leur emplacement chez l'auteur.",
   fileLocation: "Comparez l'emplacement chez l'auteur et celui dans votre projet.",
   useLocation: "Utilise cet emplacement dans la copie corrigée. Vérifiez que c'est le bon fichier.",
@@ -95,6 +103,19 @@ const reportProgress = document.querySelector("#report-progress");
 const reportCount = document.querySelector("#report-count");
 const reportDetail = document.querySelector("#report-detail > section");
 const markButtons = reportDetail.querySelectorAll("button");
+const deps = document.querySelector("#deps");
+const depsList = document.querySelector("#deps-proposals");
+const depsQuestion = document.querySelector("#deps-llm-question");
+const askLlmButton = document.querySelector("#ask-llm");
+const depsLoading = document.querySelector("#deps-loading");
+const depsCount = document.querySelector("#deps-count");
+const depsValidation = document.querySelector("#deps-validation");
+const depsError = document.querySelector("#deps-error");
+const depsStatus = document.querySelector("#deps-status");
+const depsConfirm = document.querySelector("#deps-confirm");
+const writeDepsButton = document.querySelector("#write-deps");
+const overwriteDepsButton = document.querySelector("#overwrite-deps");
+const cancelDepsButton = document.querySelector("#cancel-deps");
 const paths = document.querySelector("#paths");
 const tabs = document.querySelector("#tabs");
 const writeButton = document.querySelector("#write-copy");
@@ -105,6 +126,8 @@ const cancelButton = document.querySelector("#cancel-copy");
 const pathsError = document.querySelector("#paths-error");
 const copyStatus = document.querySelector("#copy-status");
 const decisions = new Map();
+const packageChoices = new Map();
+let depsBusy = false;
 const points = [];
 let selectedPoint = null;
 let analysis = null;
@@ -278,6 +301,7 @@ function showTab() {
   tabs.hidden = !analysis;
   report.hidden = !analysis || selectedTab !== "report";
   reportDetail.hidden = report.hidden || !selectedPoint;
+  deps.hidden = !analysis || selectedTab !== "deps";
   paths.hidden = !analysis || selectedTab !== "paths";
   for (const tab of tabs.querySelectorAll("button")) {
     tab.setAttribute("aria-pressed", String(tab.getAttribute("aria-controls") === selectedTab));
@@ -482,8 +506,208 @@ async function post(route, payload) {
   return { ok: response.ok, status: response.status, data: await response.json() };
 }
 
+function selectedPackages() {
+  const packages = new Map();
+  for (const { name } of packageChoices.values()) {
+    if (name) {
+      const key = name.replace(/[-_.]+/g, "-").toLowerCase();
+      if (!packages.has(key)) packages.set(key, name);
+    }
+  }
+  return [...packages.values()];
+}
+
+function packageLabel(count) {
+  return `${count} paquet${count === 1 ? "" : "s"}`;
+}
+
+function updateDepsControls() {
+  const locked = depsBusy || !depsConfirm.hidden;
+  const packages = selectedPackages();
+  const count = packages.length;
+  const invalid = packages.find((name) =>
+    name.length > 100 || !/^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(name));
+  depsValidation.textContent = invalid ? `Nom de paquet invalide : ${invalid}`
+    : count > 200 ? "Choisissez au plus 200 paquets." : "";
+  const countText = count === 0 ? "Aucun paquet choisi pour l'instant."
+    : `${packageLabel(count)} ${count === 1 ? "sera écrit" : "seront écrits"} dans requirements.txt, dans le dossier du projet.`;
+  if (depsCount.textContent !== countText) depsCount.textContent = countText;
+  askLlmButton.disabled = locked;
+  writeDepsButton.disabled = locked || count === 0 || Boolean(depsValidation.textContent);
+  overwriteDepsButton.disabled = cancelDepsButton.disabled = depsBusy;
+  for (const control of depsList.querySelectorAll("button, input")) control.disabled = locked;
+}
+
+function packageChoicesFor(row, proposal) {
+  const { id, module, package: suggested } = proposal;
+  const controls = textElement("div", "", "actions");
+  const input = document.createElement("input");
+  input.type = "text";
+  input.id = `package-${id}`;
+  input.spellcheck = false;
+  const label = textElement("label", "Nom du paquet");
+  label.htmlFor = input.id;
+  const editor = document.createElement("div");
+  editor.append(label, input);
+  const update = (choice) => {
+    const editing = choice === "edit";
+    editor.hidden = !editing;
+    const name = editing ? input.value.trim() : choice === "add" ? suggested : "";
+    if (choice) packageChoices.set(module, { choice, name });
+    for (const control of controls.children) {
+      control.setAttribute("aria-pressed", String(control.dataset.choice === choice));
+    }
+  };
+  const options = [
+    ["Indiquer un autre paquet", "edit", "editPackage"],
+    ["Ne pas ajouter", "skip", "skipPackage"],
+  ];
+  if (suggested) options.unshift([`Ajouter ${suggested}`, "add", "addPackage"]);
+  for (const [name, value, helpKey] of options) {
+    const control = textElement("button", name);
+    control.type = "button";
+    control.dataset.choice = value;
+    control.dataset.help = helpKey;
+    control.addEventListener("click", () => {
+      update(value);
+      updateDepsControls();
+      if (value === "edit") input.focus();
+    });
+    controls.append(control);
+  }
+  input.addEventListener("input", () => {
+    update("edit");
+    updateDepsControls();
+  });
+  const previous = packageChoices.get(module);
+  if (previous?.choice === "edit") input.value = previous.name;
+  update(previous?.choice);
+  row.append(controls, editor);
+}
+
+function packageCard(proposal) {
+  const row = textElement("div", "", "proposal");
+  const origins = {
+    table: "Correspondance connue.",
+    llm: `Proposé par le LLM, à vérifier : ${proposal.justification}`,
+    "nom identique": "Hypothèse : même nom que le module, à vérifier.",
+    "aucun paquet": "Le LLM n'a pas trouvé de paquet : c'est peut-être un fichier du projet.",
+  };
+  row.append(
+    textElement("h3", proposal.module),
+    textElement("p", `Paquet : ${proposal.package || "aucun paquet proposé"}`),
+    textElement("p", origins[proposal.origin]),
+  );
+  packageChoicesFor(row, proposal);
+  return row;
+}
+
+function showDependencies(data, usedLlm) {
+  const { llm, proposals } = data;
+  const count = proposals.length;
+  document.querySelector("#deps-intro").textContent =
+    `Le notebook importe ${count} module${count > 1 ? "s" : ""} qui ne ${count > 1 ? "viennent" : "vient"} ni de Python, ni du projet. Choisissez les paquets à écrire dans requirements.txt. Rien n'est installé.`;
+  document.querySelector("#deps-llm").textContent = llm.configured
+    ? `LLM : ${llm.model} sur ${llm.host}`
+    : "LLM non configuré : Chrysalide propose la table connue et des hypothèses. Voir docs/llm.md.";
+  const pending = proposals.filter((proposal) => proposal.origin === "nom identique");
+  depsQuestion.hidden = usedLlm || !llm.configured || pending.length === 0;
+  askLlmButton.textContent =
+    `Demander au LLM pour ${pending.length} module${pending.length > 1 ? "s" : ""}`;
+  document.querySelector("#deps-llm-names").textContent =
+    `Le LLM reçoit uniquement ces noms de modules : ${pending.map((proposal) => proposal.module).join(", ")}. Jamais le code du notebook.`;
+  if (usedLlm) {
+    const known = new Set(proposals.filter((proposal) => proposal.origin === "table")
+      .map((proposal) => proposal.module));
+    for (const module of packageChoices.keys()) {
+      if (!known.has(module)) packageChoices.delete(module);
+    }
+  }
+  depsList.replaceChildren(...proposals.map(packageCard));
+  showDependencyWarnings(data.warnings ?? []);
+}
+
+function showDependencyWarnings(warnings) {
+  const details = document.querySelector("#deps-warning-details");
+  details.hidden = document.querySelector("#deps-warning-summary").hidden = warnings.length === 0;
+  details.open = false;
+  document.querySelector("#deps-warnings").replaceChildren(
+    ...warnings.map((warning) => textElement("li", warning)),
+  );
+}
+
+async function loadDependencies(useLlm) {
+  if (!analysis || depsBusy) return;
+  const inspected = analysis;
+  const { notebook, project_dir } = inspected;
+  depsBusy = true;
+  depsError.textContent = "";
+  depsLoading.textContent = useLlm
+    ? "Le LLM cherche… Cela peut prendre une minute." : "Recherche des paquets…";
+  updateDepsControls();
+  try {
+    const { ok, data } = await post("/api/deps/propose", { notebook, project_dir, use_llm: useLlm });
+    if (analysis !== inspected) return;
+    if (ok) showDependencies(data, useLlm);
+    else depsError.textContent = data.error;
+  } catch {
+    if (analysis === inspected) depsError.textContent = "Impossible de récupérer les paquets.";
+  } finally {
+    if (analysis === inspected) {
+      depsBusy = false;
+      depsLoading.textContent = "";
+      updateDepsControls();
+    }
+  }
+}
+
+async function writeDependencies(overwrite) {
+  if (depsBusy || !analysis || depsValidation.textContent) return;
+  const packages = selectedPackages();
+  if (!packages.length) return;
+  const inspected = analysis;
+  const { notebook, project_dir } = inspected;
+  depsBusy = true;
+  depsConfirm.hidden = depsStatus.hidden = true;
+  depsError.textContent = "";
+  updateDepsControls();
+  try {
+    const { ok, status, data } = await post("/api/deps/write", { notebook, project_dir, packages, overwrite });
+    if (analysis !== inspected) return;
+    if (ok) {
+      depsStatus.textContent =
+        `requirements.txt écrit (${packageLabel(data.count)}). Pour installer : pip install -r requirements.txt`;
+      depsStatus.hidden = false;
+    } else if (status === 409 && data.exists) depsConfirm.hidden = false;
+    else depsError.textContent = data.error;
+  } catch {
+    if (analysis === inspected) {
+      depsError.textContent = "Impossible de joindre Chrysalide. Vérifiez si requirements.txt a été écrit.";
+    }
+  } finally {
+    if (analysis === inspected) {
+      depsBusy = false;
+      updateDepsControls();
+      if (!depsConfirm.hidden && !deps.hidden) overwriteDepsButton.focus();
+    }
+  }
+}
+
+function clearDependencies() {
+  packageChoices.clear();
+  depsBusy = false;
+  depsConfirm.hidden = depsStatus.hidden = depsQuestion.hidden = true;
+  depsLoading.textContent = depsError.textContent = "";
+  document.querySelector("#deps-intro").textContent = "";
+  document.querySelector("#deps-llm").textContent = "";
+  showDependencyWarnings([]);
+  depsList.replaceChildren();
+  updateDepsControls();
+}
+
 function clearAnalysis() {
   analysis = null;
+  clearDependencies();
   decisions.clear();
   points.length = 0;
   selectedPoint = null;
@@ -512,6 +736,7 @@ async function analyze() {
     showProposals(proposals.data);
     analysis = { ...inputs, sha256: proposals.data.sha256 };
     showTab();
+    loadDependencies(false);
   } catch {
     error.textContent = "Impossible de récupérer le bilan. Vérifiez que Chrysalide est toujours lancé.";
   } finally {
@@ -565,6 +790,14 @@ async function writeCopy(overwrite) {
 }
 
 writeButton.addEventListener("click", () => writeCopy(false));
+askLlmButton.addEventListener("click", () => loadDependencies(true));
+writeDepsButton.addEventListener("click", () => writeDependencies(false));
+overwriteDepsButton.addEventListener("click", () => writeDependencies(true));
+cancelDepsButton.addEventListener("click", () => {
+  depsConfirm.hidden = true;
+  updateDepsControls();
+  writeDepsButton.focus();
+});
 overwriteButton.addEventListener("click", () => writeCopy(true));
 cancelButton.addEventListener("click", () => {
   confirmation.hidden = true;

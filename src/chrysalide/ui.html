@@ -45,7 +45,7 @@
     button:disabled { opacity: 0.65; cursor: not-allowed; }
     button[aria-pressed="false"], .secondary { color: #18211c; background: #fff; }
     #tabs { margin-top: 1rem; gap: 0.5rem; }
-    #tabs + article, #paths { margin-top: 0.5rem; }
+    #tabs + article, #paths, #deps { margin-top: 0.5rem; }
     .proposal {
       margin: 1rem 0;
       padding: 1rem;
@@ -58,9 +58,10 @@
     .proposal button { height: auto; min-height: 44px; text-align: left; overflow-wrap: anywhere; }
     .proposal details { margin-top: 1rem; }
     .before { background: #fbeae4; }
-    .after, #copy-status { background: #e3f1e9; }
-    #copy-confirm, #copy-status { padding: 1rem; border-radius: 0.5rem; }
-    #copy-confirm { background: #fbeae4; }
+    .after, #copy-status, #deps-status { background: #e3f1e9; }
+    #copy-confirm, #copy-status, #deps-confirm, #deps-status { padding: 1rem; border-radius: 0.5rem; }
+    #copy-confirm, #deps-confirm { background: #fbeae4; }
+    #deps-llm-question, #deps-warnings { overflow-wrap: anywhere; }
     #copy-status, #copy-name { overflow-wrap: anywhere; }
     :focus-visible { outline: 3px solid #1d6346; outline-offset: 3px; }
     .sidebar { position: sticky; top: 1rem; }
@@ -102,7 +103,7 @@
     }
     #report .report-name { margin-inline-start: 0; text-align: left; }
     #report .report-name small { display: block; }
-    .missing, #error, #paths-error { color: #9a3412; }
+    .missing, #error, #paths-error, #deps-error, #deps-validation { color: #9a3412; }
     .unchecked { color: #7a5200; }
     .proposal .found, #report li > button.found { color: #1d6346; }
     #report li > button.found > span { color: inherit; }
@@ -136,6 +137,7 @@
       </form>
       <div id="tabs" class="actions" role="group" aria-label="Résultats" hidden>
         <button type="button" data-help="reportTab" aria-pressed="true" aria-controls="report">Bilan</button>
+        <button type="button" data-help="depsTab" aria-pressed="false" aria-controls="deps">Dépendances</button>
         <button type="button" data-help="pathsTab" aria-pressed="false" aria-controls="paths">Fichiers à retrouver</button>
       </div>
       <article id="report" hidden>
@@ -151,6 +153,33 @@
         <p id="report-count" aria-live="polite" hidden></p>
         <progress id="report-progress" aria-label="Points réglés" value="0" hidden></progress>
         <p>Vos marques restent tant que la page est ouverte.</p>
+      </article>
+      <article id="deps" hidden>
+        <h2>Paquets à installer</h2>
+        <p id="deps-intro"></p>
+        <p id="deps-llm"></p>
+        <div id="deps-llm-question" hidden>
+          <button id="ask-llm" type="button" data-help="askLlm"></button>
+          <p id="deps-llm-names"></p>
+        </div>
+        <p id="deps-loading" role="status"></p>
+        <div id="deps-proposals"></div>
+        <p id="deps-warning-summary" hidden>Le LLM n'a pas répondu pour tous les modules : leurs cartes l'indiquent.</p>
+        <details id="deps-warning-details" hidden>
+          <summary>Détails de la réponse du LLM</summary>
+          <ul id="deps-warnings"></ul>
+        </details>
+        <p id="deps-count" aria-live="polite"></p>
+        <p>Rien n'est installé.</p>
+        <button id="write-deps" type="button" data-help="writeDeps" disabled>Créer requirements.txt</button>
+        <p id="deps-validation" role="status"></p>
+        <p id="deps-error" role="alert"></p>
+        <div id="deps-confirm" class="actions" hidden>
+          <p>requirements.txt existe déjà. Le remplacer ?</p>
+          <button id="overwrite-deps" type="button" data-help="overwriteDeps">Remplacer</button>
+          <button id="cancel-deps" type="button" data-help="cancelDeps" class="secondary">Annuler</button>
+        </div>
+        <p id="deps-status" role="status" hidden></p>
       </article>
       <article id="paths" hidden>
         <h2>Fichiers rangés sur l'ordinateur de l'auteur</h2>
