@@ -54,6 +54,9 @@
       overflow-wrap: anywhere;
     }
     .proposal pre { padding: 0.5rem; white-space: pre-wrap; margin: 0.5rem 0; }
+    .proposal-heading { justify-content: space-between; }
+    .proposal button { height: auto; min-height: 44px; text-align: left; overflow-wrap: anywhere; }
+    .proposal details { margin-top: 1rem; }
     .before { background: #fbeae4; }
     .after, #copy-status { background: #e3f1e9; }
     #copy-confirm, #copy-status { padding: 1rem; border-radius: 0.5rem; }
@@ -75,6 +78,7 @@
     li span { margin-inline-start: auto; text-align: right; }
     li:hover, li:focus { background: #f4f6f3; }
     .missing, #error, #paths-error { color: #9a3412; }
+    .proposal .found { color: #1d6346; }
     .unchecked { color: #7a5200; }
     @media (max-width: 720px) {
       main { grid-template-columns: minmax(0, 1fr); }
@@ -106,7 +110,7 @@
       </form>
       <div id="tabs" class="actions" role="group" aria-label="Résultats" hidden>
         <button type="button" data-help="reportTab" aria-pressed="true" aria-controls="report">Bilan</button>
-        <button type="button" data-help="pathsTab" aria-pressed="false" aria-controls="paths">Chemins</button>
+        <button type="button" data-help="pathsTab" aria-pressed="false" aria-controls="paths">Fichiers à retrouver</button>
       </div>
       <article id="report" hidden>
         <h2>Ce qui manque pour reprendre ce notebook</h2>
@@ -118,11 +122,13 @@
         <section id="imports" hidden><h3>Imports à vérifier</h3><ul></ul></section>
       </article>
       <article id="paths" hidden>
-        <h2>Chemins propres à une machine</h2>
+        <h2>Fichiers rangés sur l'ordinateur de l'auteur</h2>
+        <p id="paths-intro"></p>
         <div id="proposals"></div>
+        <p id="copy-count" aria-live="polite"></p>
+        <p>Votre notebook n'est pas modifié. La copie corrigée s'appellera <code id="copy-name"></code>, à côté de l'original.</p>
         <div class="actions">
-          <button id="write-copy" type="button" data-help="writeCopy" disabled>Écrire la copie</button>
-          <code id="copy-name"></code>
+          <button id="write-copy" type="button" data-help="writeCopy" disabled>Créer la copie corrigée</button>
         </div>
         <p id="paths-error" role="alert"></p>
         <div id="copy-confirm" class="actions" hidden>

@@ -16,12 +16,13 @@ const help = {
   confirm: "Le rôle de cet accès n'est pas certain. Vérifiez ce que fait le code.",
   import: "Vérifiez que ce module est disponible dans votre environnement Python.",
   reportTab: "Affiche les fichiers et les imports à vérifier.",
-  pathsTab: "Affiche les chemins à rendre relatifs au dossier du projet.",
-  proposal: "Comparez les lignes avant et après. Choisissez Accepter, Modifier ou Refuser.",
-  editPath: "Écrivez le chemin à mettre à la place, de préférence relatif au dossier du projet. Il n'est pas vérifié : assurez-vous qu'il existe.",
-  deduced: "La fin du chemin existe dans le projet. Vérifiez que c'est le bon emplacement.",
-  notFound: "Aucun chemin relatif n'a été proposé. Corrigez ce chemin à la main.",
-  writeCopy: "Écrit les chemins acceptés ou modifiés dans une copie, sans modifier l'original.",
+  pathsTab: "Montre les fichiers que le notebook désigne par leur emplacement chez l'auteur.",
+  fileLocation: "Comparez l'emplacement chez l'auteur et celui dans votre projet.",
+  useLocation: "Utilise cet emplacement dans la copie corrigée. Vérifiez que c'est le bon fichier.",
+  editPath: "Indiquez où se trouve le fichier dans votre projet. Chrysalide vérifie si cet emplacement existe sans ouvrir le fichier.",
+  leaveLocation: "Garde l'emplacement de l'auteur dans la copie corrigée.",
+  codeLocation: "Montre la ligne de code d'origine et l'aperçu du remplacement.",
+  writeCopy: "Crée une copie corrigée avec les emplacements choisis, sans modifier votre notebook.",
   overwriteCopy: "Remplace la copie existante. Le notebook d'origine reste inchangé.",
 };
 
@@ -50,6 +51,7 @@ const report = document.querySelector("#report");
 const paths = document.querySelector("#paths");
 const tabs = document.querySelector("#tabs");
 const writeButton = document.querySelector("#write-copy");
+const copyCount = document.querySelector("#copy-count");
 const confirmation = document.querySelector("#copy-confirm");
 const overwriteButton = document.querySelector("#overwrite-copy");
 const cancelButton = document.querySelector("#cancel-copy");
@@ -182,7 +184,13 @@ function selectedPaths() {
 function updateControls() {
   button.disabled = notebook.disabled = project.disabled = busy;
   const locked = busy || !confirmation.hidden;
-  writeButton.disabled = locked || ![...decisions.values()].some(Boolean);
+  const { accepted, edited } = selectedPaths();
+  const count = accepted.length + edited.length;
+  const countText = count === 0
+    ? "Aucun fichier ne sera corrigé pour l'instant."
+    : count === 1 ? "1 fichier sera corrigé." : `${count} fichiers seront corrigés.`;
+  if (copyCount.textContent !== countText) copyCount.textContent = countText;
+  writeButton.disabled = locked || count === 0;
   overwriteButton.disabled = cancelButton.disabled = busy;
   for (const choice of paths.querySelectorAll("#proposals :is(button, input)")) {
     choice.disabled = locked;
@@ -192,28 +200,60 @@ function updateControls() {
 function proposalRow(proposal, context) {
   const row = document.createElement("div");
   row.className = "proposal";
-  row.dataset.help = "proposal";
-  row.append(
-    textElement("h3", `Cellule ${proposal.cell_number}`),
-    textElement("pre", proposal.before.join("\n"), "before"),
+  row.dataset.help = "fileLocation";
+  const heading = textElement("div", "", "actions proposal-heading");
+  const name = proposal.original.split(/[\\/]+/).filter(Boolean).at(-1) ?? proposal.original;
+  heading.append(
+    textElement("h3", /[\\/]$/.test(proposal.original) ? `Dossier ${name}` : name),
+    textElement("span", `Utilisé en cellule ${proposal.cell_number}`),
   );
-  if (proposal.relative === null) {
-    const note = textElement("p", "Introuvable dans le projet : à remplacer à la main.");
-    note.dataset.help = "notFound";
-    note.tabIndex = 0;
-    row.append(textElement("code", proposal.original), note);
-  }
+  const author = textElement("p", "Chez l'auteur : ");
+  author.append(textElement("code", proposal.original));
+  const local = textElement("p", "Chez vous : ");
+  const location = document.createElement("code");
+  const status = document.createElement("span");
+  status.setAttribute("aria-live", "polite");
+  local.append(location, status);
+  const note = document.createElement("p");
+  row.append(heading, author, local, note);
+
+  const details = document.createElement("details");
+  details.dataset.help = "codeLocation";
+  const afterLabel = textElement("p", "Après");
   const after = textElement("pre", "", "after");
-  const editedLabel = textElement("p", "Saisi par vous");
-  row.append(editedLabel, after);
-  if (proposal.deduced) {
-    const note = textElement("p", "Déduit de la fin du chemin, trouvée dans le projet : à vérifier.");
-    note.dataset.help = "deduced";
-    note.tabIndex = 0;
-    row.append(note);
-  }
-  addProposalChoices(row, proposal, context, after, editedLabel);
+  details.append(
+    textElement("summary", "Voir la ligne de code concernée"),
+    textElement("p", "Avant"), textElement("pre", proposal.before.join("\n"), "before"),
+    afterLabel, after,
+  );
+  addProposalChoices(row, proposal, (choice, value) => {
+    const editing = choice === "edit";
+    location.textContent = editing ? value : proposal.relative ?? "";
+    status.textContent = editing
+      ? (value ? " · Vérification…" : "À indiquer ci-dessous")
+      : (proposal.relative === null ? "Introuvable dans votre projet" : " · Trouvé");
+    status.className = editing ? "" : proposal.relative === null ? "missing" : "found";
+    note.textContent = locationNote(proposal, choice, value);
+    afterLabel.hidden = after.hidden = !(editing && value) && proposal.relative === null;
+    after.textContent = editing && value ? editedLine(context, value) : proposal.after.join("\n");
+  }, status);
+  row.append(details);
   return row;
+}
+
+function locationNote(proposal, choice, value) {
+  if (choice === true || (choice === "edit" && value)) {
+    return "Choisi. Il sera utilisé dans la copie corrigée.";
+  }
+  if (choice === false) {
+    return "Laissé tel quel. La copie gardera l'emplacement de l'auteur.";
+  }
+  if (proposal.relative === null) {
+    return "Ce fichier n'est pas dans votre projet. Demandez-le à l'auteur, ajoutez-le au projet, puis indiquez son emplacement.";
+  }
+  return proposal.deduced
+    ? "Un emplacement du même nom existe dans votre projet. C'est sans doute le même : vérifiez-le."
+    : "Vérifiez que c'est le bon emplacement.";
 }
 
 function editedLine([before, literal, after], value) {
@@ -226,10 +266,9 @@ function editedLine([before, literal, after], value) {
   return before + prefix.replace(/r/gi, "") + quote + escaped + quote + after;
 }
 
-function addProposalChoices(row, proposal, context, after, editedLabel) {
+function addProposalChoices(row, proposal, render, status) {
   const { id, relative } = proposal;
-  const choices = document.createElement("div");
-  choices.className = "actions";
+  const choices = textElement("div", "", "actions");
   const editor = document.createElement("div");
   editor.dataset.help = "editPath";
   editor.hidden = true;
@@ -237,60 +276,77 @@ function addProposalChoices(row, proposal, context, after, editedLabel) {
   input.id = `edit-path-${id}`;
   input.type = "text";
   input.spellcheck = false;
-  const label = textElement("label", "Chemin de remplacement");
+  input.placeholder = "ex. : donnees/ventes.csv";
+  const label = textElement("label", "Emplacement dans votre projet");
   label.htmlFor = input.id;
   editor.append(label, input);
-
+  const editName = relative === null ? "J'ai ce fichier : indiquer où" : "Indiquer un autre emplacement";
   const options = relative === null
-    ? [["Modifier", "edit"]]
-    : [["Accepter", true], ["Modifier", "edit"], ["Refuser", false]];
-  const update = () => {
-    const decision = decisions.get(id);
-    const edited = typeof decision === "string";
-    for (const [index, choice] of [...choices.children].entries()) {
-      const value = options[index][1];
-      choice.setAttribute("aria-pressed", String(value === "edit" ? edited : decision === value));
+    ? [[editName, "edit", "editPath"], ["Laisser tel quel", false, "leaveLocation"]]
+    : [[`Utiliser ${relative}`, true, "useLocation"], [editName, "edit", "editPath"],
+      ["Laisser tel quel", false, "leaveLocation"]];
+  const check = pathChecker(status);
+  const update = (choice) => {
+    if (choice !== undefined) decisions.set(id, choice === "edit" ? input.value : choice);
+    editor.hidden = choice !== "edit";
+    for (const [index, control] of [...choices.children].entries()) {
+      control.setAttribute("aria-pressed", String(options[index][1] === choice));
     }
-    editedLabel.hidden = !edited;
-    after.hidden = !edited && relative === null;
-    after.textContent = edited ? editedLine(context, decision) : proposal.after.join("\n");
-    updateControls();
+    render(choice, input.value);
+    check(choice === "edit" ? input.value : "");
+    if (choice !== undefined) updateControls();
   };
-  const updateEdit = () => {
-    decisions.set(id, input.value || false);
-    update();
-  };
-  for (const [name, value] of options) {
+  for (const [name, value, helpKey] of options) {
     const choice = textElement("button", name);
     choice.type = "button";
+    choice.dataset.help = helpKey;
     choice.addEventListener("click", () => {
-      if (value === "edit") {
-        if (editor.hidden) input.value = relative ?? "";
-        editor.hidden = false;
-        updateEdit();
-        input.focus();
-        return;
-      }
-      editor.hidden = true;
-      decisions.set(id, value);
-      update();
+      update(value);
+      if (value === "edit") input.focus();
     });
-    if (value === "edit") choice.dataset.help = "editPath";
     choices.append(choice);
   }
-  input.addEventListener("input", updateEdit);
+  input.addEventListener("input", () => update("edit"));
   row.append(choices, editor);
   update();
 }
 
+function pathChecker(status) {
+  let timer;
+  let latest = 0;
+  return (path) => {
+    clearTimeout(timer);
+    const request = ++latest;
+    const inspected = analysis;
+    if (!path || !inspected) return;
+    const { notebook, project_dir } = inspected;
+    const current = () => request === latest && analysis === inspected;
+    timer = setTimeout(async () => {
+      if (!current()) return;
+      try {
+        const { ok, data } = await post("/api/paths/check", { notebook, project_dir, path });
+        if (current()) {
+          status.textContent = ` · ${ok ? (data.exists ? "Trouvé" : "Introuvable") : data.error}`;
+          if (ok) status.className = data.exists ? "found" : "missing";
+        }
+      } catch {
+        if (current()) status.textContent = " · Impossible de vérifier cet emplacement.";
+      }
+    }, 300);
+  };
+}
+
 function showProposals(data) {
   const list = document.querySelector("#proposals");
+  const count = data.proposals.length;
+  document.querySelector("#paths-intro").textContent = count === 0
+    ? "Aucun emplacement propre à l'ordinateur de l'auteur n'a été trouvé."
+    : `Ce notebook désigne ${count} ${count === 1 ? "fichier" : "fichiers"} par leur emplacement sur l'ordinateur de l'auteur. `
+      + "Chez vous, ces emplacements n'existent pas. Indiquez où se trouve chaque fichier dans votre projet : "
+      + "Chrysalide écrira une copie corrigée du notebook.";
   list.replaceChildren(...data.proposals.map(
     (proposal) => proposalRow(proposal, data.edit_contexts[proposal.id]),
   ));
-  if (!data.proposals.length) {
-    list.append(textElement("p", "Aucun chemin propre à une machine n'a été trouvé."));
-  }
   document.querySelector("#copy-name").textContent = data.copy_name;
 }
 
@@ -352,9 +408,9 @@ function showCopyReport(data) {
   copyStatus.replaceChildren(
     textElement("h3", "Copie écrite, original inchangé"),
     textElement("p", `${data.path} (${count} ${label})`),
-    textElement("p", `Chemins acceptés : ${data.accepted} · Chemins modifiés : ${data.edited}`),
-    textElement("p", `Dossier d'exécution : ${data.project_dir}`),
-    textElement("p", `Fichiers lus absents : ${data.missing_before} avant, ${data.missing_after} après`),
+    textElement("p", `Emplacements corrigés : ${count}`),
+    textElement("p", `Lancez le notebook depuis : ${data.project_dir}`),
+    textElement("p", `Fichiers introuvables : ${data.missing_before} avant, ${data.missing_after} après`),
   );
   if (data.remaining.length) copyStatus.append(remaining);
   if (data.dynamic) {

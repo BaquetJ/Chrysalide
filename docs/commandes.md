@@ -70,17 +70,20 @@ python -m chrysalide ui mon-projet\notebooks\analyse.ipynb --project-dir mon-pro
 Si un notebook est fourni, la page l'analyse dès l'ouverture. Sans dossier de
 projet, elle utilise celui du notebook. Le notebook n'est ni exécuté ni modifié.
 
-« Analyser » met à jour les onglets « Bilan » et « Chemins ». Dans « Chemins »,
-acceptez, modifiez ou refusez les remplacements proposés. « Modifier » permet
-de saisir un chemin à la place, même si aucun chemin n'a été trouvé. L'aperçu
-se met à jour pendant la saisie ; vider le champ revient à refuser. Préférez
-un chemin relatif au projet et vérifiez qu'il existe. « Écrire la copie »
-applique uniquement les chemins acceptés ou modifiés dans `<nom>.chrysalide.ipynb`,
-à côté du notebook d'origine. Le nom de la copie est fixe et son écrasement
-demande confirmation. L'original n'est jamais modifié. La page indique le
-dossier d'exécution, compte les chemins acceptés et modifiés et compare les
-fichiers lus absents avant et après. La commande `paths` ne propose pas la
-saisie manuelle.
+« Analyser » met à jour les onglets « Bilan » et « Fichiers à retrouver ».
+Chaque carte compare l'emplacement « Chez l'auteur » et « Chez vous ».
+Utilisez l'emplacement trouvé s'il désigne le bon fichier, indiquez un autre
+emplacement dans votre projet ou choisissez « Laisser tel quel ». Si le fichier
+est introuvable, demandez-le à l'auteur et ajoutez-le à votre projet avant
+d'indiquer où il se trouve. Chrysalide vérifie l'emplacement saisi sans ouvrir
+le fichier. « Voir la ligne de code concernée » affiche l'aperçu avant et après.
+
+Le pied de l'onglet indique combien de fichiers seront corrigés.
+« Créer la copie corrigée » utilise les emplacements choisis dans
+`<nom>.chrysalide.ipynb`, à côté de l'original, qui n'est jamais modifié.
+Si la copie existe déjà, son écrasement demande confirmation. Le compte rendu
+compare les fichiers introuvables avant et après. La commande `paths` ne permet
+pas d'indiquer un autre emplacement.
 
 HTTP suffit ici : le serveur écoute uniquement sur `127.0.0.1` et les échanges
 ne quittent pas l'ordinateur. L'adresse contient un jeton aléatoire et les

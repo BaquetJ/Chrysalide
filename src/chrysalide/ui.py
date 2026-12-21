@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import stat
 import sys
 import webbrowser
 from dataclasses import asdict, replace
@@ -45,7 +46,7 @@ _ASSETS = {
     "/": ("ui.html", "text/html; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
 }
-_POST_ROUTES = {"/api/inspect", "/api/paths/propose", "/api/paths/write"}
+_POST_ROUTES = {"/api/inspect", "/api/paths/propose", "/api/paths/write", "/api/paths/check"}
 _CHANGED = "Le notebook a changé depuis l'analyse. Relancez l'analyse."
 
 
@@ -108,6 +109,24 @@ def _edited_path(path: object) -> str:
     if any(category(character) in {"Cc", "Cs"} for character in path):
         raise NotebookFormatError("Le chemin saisi contient un caractère de contrôle ou invalide.")
     return path
+
+
+def _check_path(path: object, notebook: Path, project_dir: str | None) -> dict[str, bool | str | None]:
+    """Vérifie sans ouvrir de fichier et traite les emplacements refusés comme introuvables."""
+    candidate = Path(_edited_path(path))
+    if not candidate.is_absolute():
+        directory = Path(project_dir) if project_dir is not None else notebook.parent
+        candidate = directory / candidate
+    kind = None
+    try:
+        mode = candidate.stat().st_mode
+    except OSError:
+        return {"exists": False, "kind": None}
+    if stat.S_ISREG(mode):
+        kind = "file"
+    elif stat.S_ISDIR(mode):
+        kind = "dir"
+    return {"exists": kind is not None, "kind": kind}
 
 
 def _apply_choices(
@@ -358,6 +377,10 @@ class _UiHandler(BaseHTTPRequestHandler):
             notebook, project_dir = _input_paths(payload)
             if self.path == "/api/inspect":
                 response = _summary_json(inspect_notebook(notebook, project_dir=project_dir))
+            elif self.path == "/api/paths/check":
+                response = json.dumps(
+                    _check_path(payload.get("path"), Path(notebook), project_dir)
+                ).encode("utf-8")
             else:
                 data = _paths_response(
                     payload, Path(notebook), project_dir, write=self.path == "/api/paths/write",

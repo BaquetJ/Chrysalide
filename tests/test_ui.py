@@ -374,7 +374,7 @@ def test_refuse_une_copie_qui_designe_l_original(
     assert notebook_paths.read_bytes() == original
 
 
-@pytest.mark.parametrize("action", ["propose", "write"])
+@pytest.mark.parametrize("action", ["propose", "write", "check"])
 @pytest.mark.parametrize("override", [
     {"X-Chrysalide-Token": "incorrect"}, {"Host": "localhost"},
 ])
@@ -384,6 +384,57 @@ def test_protege_les_routes_paths(
     headers = {"Content-Type": "application/json", "X-Chrysalide-Token": "jeton-de-test", **override}
     status, _ = _request(server, "POST", f"/api/paths/{action}", b"{}", headers)
     assert status == 403
+
+
+def test_verifie_les_emplacements_sans_ecrire(server: ui._UiServer, notebook: Path) -> None:
+    project = notebook.parent / "Mon projet"
+    data = project / "donnees"
+    data.mkdir(parents=True)
+    (data / "ventes.csv").touch()
+    original = notebook.read_bytes()
+    entries = set(notebook.parent.rglob("*"))
+
+    for project_dir, path, kind in [
+        (str(project), "donnees/ventes.csv", "file"),
+        (str(project), "donnees", "dir"),
+        ("", "Mon projet/donnees/ventes.csv", "file"),
+        (str(project), "absent.csv", None),
+    ]:
+        assert _post_paths(server, "check", notebook, project_dir=project_dir, path=path) == (
+            200, {"exists": kind is not None, "kind": kind},
+        )
+    assert notebook.read_bytes() == original
+    assert set(notebook.parent.rglob("*")) == entries
+
+
+def test_un_nom_trop_long_est_introuvable(server: ui._UiServer, notebook: Path) -> None:
+    assert _post_paths(server, "check", notebook, path="a" * 300) == (
+        200, {"exists": False, "kind": None},
+    )
+
+
+def test_refuse_la_verification_sans_jeton(server: ui._UiServer, notebook: Path) -> None:
+    body = json.dumps({"notebook": str(notebook), "path": "."}).encode()
+    status, _ = _request(
+        server, "POST", "/api/paths/check", body, {"Content-Type": "application/json"},
+    )
+    assert status == 403
+
+
+@pytest.mark.parametrize("path", ["", "a" * 501, "a\x85b", "\ud800"])
+def test_refuse_un_emplacement_invalide_a_verifier(
+    server: ui._UiServer, notebook: Path, path: str
+) -> None:
+    status, data = _post_paths(server, "check", notebook, path=path)
+    assert status == 400
+    assert "Le chemin saisi" in data["error"]
+
+
+def test_borne_la_taille_de_la_verification(server: ui._UiServer, notebook: Path) -> None:
+    body = json.dumps({"notebook": str(notebook), "path": "."}).encode().ljust(64 * 1024)
+    headers = {"Content-Type": "application/json", "X-Chrysalide-Token": "jeton-de-test"}
+    assert _request(server, "POST", "/api/paths/check", body, headers)[0] == 200
+    assert _request(server, "POST", "/api/paths/check", body + b" ", headers)[0] == 413
 
 
 def test_ecrit_les_chemins_modifies_meme_introuvables(
